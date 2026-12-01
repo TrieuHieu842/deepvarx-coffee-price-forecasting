@@ -65,6 +65,33 @@ def suggest_multicollinearity_drops(dtrain: pd.DataFrame, target: str, xcols: li
     return pd.DataFrame(drops, columns=["Biến", "Lý do", "Đại diện giữ lại"])
 
 
+def detect_level_return_duplicates(train_levels: pd.DataFrame, cols: list[str], thr: float = 0.95) -> pd.DataFrame:
+    """Phát hiện cặp biến trùng bản chất (cùng 1 chuỗi ở dạng mức gốc A và dạng sai phân/log-return B).
+    Nếu |corr(Δln A, B)| >= thr hoặc |corr(ΔA, B)| >= thr và std(A) >> std(B), đề xuất loại mức gốc A để giữ dạng dừng B."""
+    drops: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for a in cols:
+        if a in seen:
+            continue
+        sa = train_levels[a].astype(float)
+        da = sa.diff()
+        dla = np.log(sa).diff() if (sa > 0).all() else None
+        for b in cols:
+            if a == b or b in seen:
+                continue
+            sb = train_levels[b].astype(float)
+            if sb.std() <= 0 or sa.std() <= 10.0 * sb.std():
+                continue
+            r_diff = abs(float(da.corr(sb))) if da.std() > 0 else 0.0
+            r_dlog = abs(float(dla.corr(sb))) if (dla is not None and dla.std() > 0) else 0.0
+            best_r = max(r_diff if r_diff == r_diff else 0.0, r_dlog if r_dlog == r_dlog else 0.0)
+            if best_r >= thr:
+                drops.append((a, f"Trùng biến ở dạng mức gốc với {b} (|ρ_Δ|={best_r:.2f})", b))
+                seen.add(a)
+                break
+    return pd.DataFrame(drops, columns=["Biến", "Lý do", "Đại diện giữ lại"])
+
+
 # ----------------------------------------------------------------------------- đặc trưng trễ
 def build_lagged(df: pd.DataFrame, target: str, xcols: list[str], n_lags: int, include_y_lags: bool = True):
     """Ma trận đặc trưng: y_t ~ [X_{t-1..t-L}, (Y_{t-1..t-L})]. Trả về (X, y, tên cột, chỉ số dòng)."""

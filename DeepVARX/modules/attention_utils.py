@@ -15,5 +15,5 @@ def attention_verdict(attn_epoch: pd.DataFrame, threshold: float = 0.1, tail_fra
         "Gate TB (cuối)": tail.mean().to_numpy(),
         "Gate tối đa (cuối)": tail.max().to_numpy(),
     })
-    out["Đề xuất"] = np.where(out["Gate tối đa (cuối)"] < threshold, "❌ Loại (gate → 0)", "✅ Giữ")
+    out["Đề xuất"] = np.where(out["Gate tối đa (cuối)"] < threshold, "Đề xuất loại", "Giữ")
     return out.sort_values("Gate TB (cuối)", ascending=False).reset_index(drop=True)

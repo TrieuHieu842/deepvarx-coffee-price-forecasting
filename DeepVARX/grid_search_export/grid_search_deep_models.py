@@ -354,19 +354,20 @@ def evaluate_deepvar(
     device: str = "cpu",
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """Huấn luyện và đánh giá mô hình DeepVAR (Parallel MLP) theo Altmeyer et al. (2021)."""
+    """Huấn luyện và đánh giá mô hình DeepVAR (Salinas et al., 2019; Rangapuram et al., 2021)."""
     Y = df[endog_cols].values.astype(np.float64)
     p = hp["seq_len"]
     hidden_val = hp["hidden"]
-    if isinstance(hidden_val, tuple):
-        hidden = hidden_val
-    else:
-        hidden = (int(hidden_val), max(16, int(hidden_val) // 2))
+    hidden_sz = int(hidden_val[0]) if isinstance(hidden_val, (tuple, list)) else int(hidden_val)
 
     cfg = DeepVARConfig(
         p=p,
-        hidden=hidden,
-        dropout=hp.get("dropout", 0.1),
+        hidden=hidden_sz,
+        num_layers=int(hp.get("layers", 1)),
+        dropout=hp.get("dropout", 0.0),
+        cov_type=str(hp.get("cov_type", "low_rank")),
+        rank=int(hp.get("rank", 2)),
+        target_mode="diff",
         lr=hp["lr"],
         weight_decay=hp.get("weight_decay", 1e-5),
         batch_size=hp["batch_size"],
@@ -614,8 +615,8 @@ def run_grid_search(
 
             # Xử lý thông số Loss & Beta
             if model_name == "DeepVAR":
-                loss_type, huber_beta = "mse", np.nan
-                loss_display = "MSE"
+                loss_type, huber_beta = "gaussian_nll", np.nan
+                loss_display = "GaussianNLL"
                 dw_info = ""
             else:
                 loss_spec = hp.get("loss_spec", ("huber", 1.0))

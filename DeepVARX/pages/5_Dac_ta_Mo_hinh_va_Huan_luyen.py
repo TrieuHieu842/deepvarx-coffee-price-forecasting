@@ -1,5 +1,7 @@
 import importlib
+import json
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -8,23 +10,30 @@ import streamlit as st
 import modules.data_utils
 import modules.model_specs
 import modules.models.baseline_varx
+import modules.models.deepvar
 import modules.models.deepvarx
 import modules.models.lstm_attention
 importlib.reload(modules.data_utils)
 importlib.reload(modules.model_specs)
 importlib.reload(modules.models.baseline_varx)
+importlib.reload(modules.models.deepvar)
 importlib.reload(modules.models.deepvarx)
 importlib.reload(modules.models.lstm_attention)
 
-from modules.data_utils import difference, metrics
+from modules.data_utils import compute_d_map, difference, metrics, selective_difference
 from modules.model_specs import ORDER, PROFILES, allocation
 from modules.models.baseline_varx import run_local_pkg, run_wide_pkg, select_order
 from modules.models.deepvar import DeepVAR, DeepVARConfig
+from modules.stat_tests import johansen_beta
 from modules.ui import require, setup_page
 import modules.dispatcher
 
 setup_page("5 · Đặc tả mô hình & Huấn luyện")
 st.title("Trang 5 · Đặc tả mô hình & Huấn luyện")
+
+BEST_HP_PATH = Path("data/processed/best_hyperparams.json")
+GS_CSV_PATH = Path("grid_search_export/grid_search_validated.csv")
+
 
 def _try_auto_load_processed():
     if any(k not in st.session_state or st.session_state[k] is None for k in ["packages", "pkg_meta", "base_set", "ext_set"]):
@@ -41,6 +50,7 @@ def _try_auto_load_processed():
             st.session_state["base_model"] = meta_saved.get("base_model", "VAR")
             st.session_state["export_paths"] = meta_saved.get("paths", {})
 
+
 def _try_auto_load_results():
     if not st.session_state.get("results"):
         from modules.result_manager import load_all_saved_results
@@ -48,11 +58,22 @@ def _try_auto_load_results():
         if loaded:
             st.session_state["results"] = loaded
 
+
+def _load_validated_hps() -> dict | None:
+    if BEST_HP_PATH.exists():
+        try:
+            with open(BEST_HP_PATH, "r", encoding="utf-8") as fp:
+                return json.load(fp)
+        except Exception:
+            return None
+    return None
+
+
 _try_auto_load_processed()
 _try_auto_load_results()
 
 require(["packages", "pkg_meta", "base_set", "ext_set"],
-        "Cần hoàn tất Trang 1–4 (bấm **XÁC NHẬN BỘ BIẾN & TẠO DỮ LIỆU HUẤN LUYỆN** ở Trang 4).")
+        "Cần hoàn tất Trang 1–4 trước khi huấn luyện.")
 
 pk, meta = st.session_state["packages"], st.session_state["pkg_meta"]
 is_wide = meta.get("mode") == "wide"
@@ -63,26 +84,21 @@ endog_list = meta.get("endog_cols") or [target]
 endog_labels = meta.get("endog_labels") or {c: c for c in endog_list}
 jr = max(int(st.session_state.get("johansen_rank") or 1), 1)
 
-if is_wide:
-    st.caption(f"Chế độ **Wide Multivariate**: mọi mô hình được huấn luyện đồng thời trên **{len(endog_list)}** cột giá tỉnh Việt Nam "
-               f"({', '.join(endog_labels.get(c, c) for c in endog_list)}) và quy dự báo về VNĐ/kg.")
-else:
-    st.caption("Mô hình **Local** (VAR, VARX) được huấn luyện riêng cho từng tỉnh; mô hình **Global** (LSTM, DeepVAR, DeepVARX) "
-               "huấn luyện **một lần** trên toàn panel rồi tách dự báo theo tỉnh. Mọi dự báo quy về VNĐ/kg.")
-
 try:
     import torch  # noqa: F401
     TORCH_OK = True
 except ImportError:
     TORCH_OK = False
 
+best_bundle = _load_validated_hps() or {}
+best_models = best_bundle.get("models", {})
+
 name = st.selectbox("Chọn mô hình", ORDER, format_func=lambda m: PROFILES[m]["title"])
 prof, alloc = PROFILES[name], allocation(name, base_set, ext_set, endog_cols=endog_list, mode=meta.get("mode", "panel"))
 is_linear = prof["family"] == "linear"
 
 # =============================================================================== KHỐI 1
-st.subheader("Tổng quan mô hình")
-with st.container(border=True):
+with st.expander("Thông tin kiến trúc", expanded=False):
     st.markdown(f"### {prof['title']}")
     for eq in prof["latex"]:
         st.latex(eq)
@@ -95,129 +111,190 @@ with st.container(border=True):
     with b:
         st.markdown("**Nhược điểm**")
         st.markdown("\n".join(f"- {x}" for x in prof["cons"]))
-        st.markdown("**Dữ liệu cấp phát**")
+        st.markdown("**Dữ liệu đầu vào**")
         st.write(alloc["label"])
-        feats_info = [target + " (Y₁)"] + [f + " (Y)" for f in endog_list if f != target]
+        feats_info = [f"{endog_labels.get(f, f)} (Y)" for f in endog_list]
         exog_info = [f + " (X)" for f in alloc["feats"] if f not in endog_list]
         scope_desc = (
-            f"Wide Multivariate — học đồng thời {len(endog_list)} tỉnh nội sinh"
+            f"Đa tỉnh đồng thời ({len(endog_list)} tỉnh nội sinh)"
             if alloc["scope"] == "wide" else
-            ("Local — huấn luyện riêng từng tỉnh" if alloc["scope"] == "local" else "Global — huấn luyện 1 lần trên toàn panel")
+            ("Huấn luyện riêng từng tỉnh" if alloc["scope"] == "local" else "Huấn luyện toàn cục trên toàn panel")
         )
         st.caption(scope_desc + " · Biến: " + ", ".join(feats_info + exog_info))
-    st.caption(f"Cài đặt: {prof['impl']}")
+    st.caption(f"Cơ chế ước lượng: {prof['impl']}")
 
-# =============================================================================== KHỐI 2
-st.subheader("Bảng điều khiển siêu tham số")
+# =============================================================================== KHỐI 2 (Siêu tham số đã chốt cứng)
+st.subheader("Cấu hình siêu tham số")
+hp_locked = best_models.get(name, {})
 hp = {}
 levels_in = alloc["pkg"] == "A" and meta["A_mode"] == "levels"
+
 if is_linear:
-    kp, kq = f"p_{name}", f"q_{name}"
-    st.session_state.setdefault(kp, 5 if name == "VARX" else 2)
-    st.session_state.setdefault(kq, 2)
     exog_actual = [f for f in alloc["feats"] if f not in endog_list]
     has_x = bool(exog_actual)
     pkg_df = pk[alloc["pkg"]]
     groups = None if is_wide else dict(tuple(pkg_df.groupby(entity_col, observed=True)))
 
-    def order_for(g, crit_, mp, mq):
+    def order_for(g, crit_, mp, mq, ect_r_=0):
         cols = endog_list + exog_actual
         g = g.sort_values(date_col)
-        dd = difference(g[cols], d).to_numpy(float) if levels_in else g[cols].to_numpy(float)
-        off = d if levels_in else 0
+        is_tr = g["split"].to_numpy() == "train"
+        if levels_in:
+            eff_map = meta.get("d_map") or compute_d_map(g.loc[is_tr], cols, max_d=d)
+            dd_df, off = selective_difference(g[cols], eff_map, default_d=d)
+            dd = dd_df.to_numpy(float)
+        else:
+            dd, off = g[cols].to_numpy(float), 0
         rows_end = int((g["split"].to_numpy()[off:] == "train").sum())
-        return select_order(dd[:, :len(endog_list)], dd[:, len(endog_list):] if has_x else None, rows_end, int(mp), int(mq), crit_)
+        ect_d = None
+        if ect_r_ > 0 and len(endog_list) >= 2 and is_wide:
+            y_lvl_s = meta["y_levels"].sort_values(date_col)
+            lvl_m = y_lvl_s[endog_list].to_numpy(float)
+            d2i = {pd.Timestamp(dt): idx for idx, dt in enumerate(y_lvl_s[date_col])}
+            eff_gi = np.array([d2i[pd.Timestamp(dt)] for dt in g[date_col].to_numpy()[off:]], dtype=int)
+            beta_j = johansen_beta(lvl_m[:int(eff_gi[rows_end - 1]) + 1], ect_r_, 2)
+            ect_d = lvl_m[np.maximum(eff_gi - 1, 0)] @ beta_j
+        return select_order(dd[:, :len(endog_list)], dd[:, len(endog_list):] if has_x else None,
+                            rows_end, int(mp), int(mq), crit_, direct_exog=ect_d)
 
-    c1, c2, c3 = st.columns([1, 1, 2])
-    crit = c1.radio("Tiêu chí gợi ý", ["BIC", "AIC"], horizontal=True, key=f"crit_{name}",
-                    help="BIC phạt nặng số tham số dư thừa, giúp tránh hiện tượng bùng nổ phương sai (Curse of Dimensionality)")
-    max_p = c2.number_input("p tối đa (tìm kiếm)", 1, 10, 3, key=f"maxp_{name}")
-    max_q = c3.number_input("q tối đa (tìm kiếm)", 1, 10, 2, key=f"maxq_{name}", disabled=not has_x)
-    btn_lbl = "Gợi ý tự động (p, q) từ AIC/BIC" if is_wide else "Gợi ý tự động (p, q) từ AIC/BIC (trên tỉnh đại diện)"
-    if st.button(btn_lbl):
+    p_fixed = int(hp_locked.get("p", 3))
+    q_fixed = int(hp_locked.get("q", 3 if has_x else 0)) if has_x else 0
+    shrink_fixed = float(hp_locked.get("shrinkage", 1.0))
+
+    st.caption("Bậc trễ (p, q) cố định theo tiêu chí BIC (Schwarz, 1978) trên tập TRAIN. Ước lượng OLS chuẩn (shrinkage γ = 1.0, chỉ sai phân biến I(1), giữ nguyên biến I(0)).")
+    q1, q2, q3 = st.columns(3)
+    hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 10, value=p_fixed, disabled=True, key=f"locked_p_{name}"))
+    hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}"))
+    q3.number_input("Hệ số co cụm (Shrinkage γ)", 0.1, 1.0, value=shrink_fixed, disabled=True, key=f"locked_sh_{name}")
+    hp["shrinkage"] = shrink_fixed
+    hp["alpha"] = None
+    hp["per_prov"] = False
+    hp["ect"] = 0
+    if meta["A_mode"] == "levels":
+        ect_fixed = int(hp_locked.get("ect", jr))
+        st.checkbox(f"Hiệu chỉnh sai số VECM (ECT_{{t-1}}, hạng r = {ect_fixed} chỉ từ {len(endog_list)} biến Y)", value=ect_fixed > 0, disabled=True, key=f"locked_ect_{name}")
+        hp["ect"] = ect_fixed
+
+    with st.expander("Bảng đối chiếu bậc trễ theo BIC trên TRAIN", expanded=False):
         if is_wide:
-            grid, best = order_for(pkg_df, crit, max_p, max_q)
+            grid_bic, _ = order_for(pkg_df, "BIC", 6, 4 if has_x else 0, ect_r_=hp["ect"])
+            st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
         else:
             proxy = st.session_state.get("proxy_province") or ents[0]
-            grid, best = order_for(groups[proxy if proxy in groups else ents[0]], crit, max_p, max_q)
-        st.session_state[kp], st.session_state[kq] = best
-        st.session_state[f"grid_{name}"] = (grid, crit)
-    if st.session_state.get(f"grid_{name}"):
-        grid, c_used = st.session_state[f"grid_{name}"]
-        st.caption(f"Top gợi ý theo {c_used} (đã điền vào ô bên dưới):")
-        st.dataframe(grid.head(5).style.format({c_used: "{:.1f}"}), width="stretch", hide_index=True)
-    q1, q2, q3 = st.columns(3)
-    default_p = 5 if name == "VARX" else 2
-    default_q = 2 if has_x else 0
-    hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 10, value=default_p, key=kp,
-                                  help="KHUYẾN NGHỊ: p=2 cho VAR (tối ưu theo AIC), p=5 cho VARX (Model 2 tối ưu thực nghiệm)"))
-    hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=default_q, key=kq, disabled=not has_x)) if has_x else 0
-    hp["alpha"] = None
-    hp["shrinkage"] = float(q3.slider("Shrinkage γ (Co cụm)", 0.1, 1.0, 0.85, step=0.05, key=f"sh_{name}",
-                                      help="Damping biên độ nhảy của OLS: giữ nguyên 100% tỷ lệ đoán đúng hướng và triệt tiêu lỗi overshooting"))
-    if hp["p"] > 5:
-        st.warning(f"Cảnh báo: Bạn đang chọn p={hp['p']}. Với hệ nhiều biến, p quá lớn sẽ làm số tham số tăng nhanh và dễ gây quá khớp (overfitting).")
-    if is_wide:
-        hp["per_prov"] = False
-    else:
-        hp["per_prov"] = st.checkbox("Tự chọn (p, q) riêng cho từng tỉnh theo AIC/BIC (bỏ qua ô p, q ở trên)", value=False,
-                                     key=f"pp_{name}")
-    hp["ect"] = 0
-    if name == "VARX" and meta["A_mode"] == "levels" and has_x:
-        use_ect = st.checkbox(f"Dùng hiệu chỉnh sai số (VECM-X): thêm ECT với hạng r = {jr} từ Johansen", value=True,
-                              key="use_ect")
-        hp["ect"] = jr if use_ect else 0
+            grid_bic, _ = order_for(groups[proxy if proxy in groups else ents[0]], "BIC", 6, 4 if has_x else 0, ect_r_=hp["ect"])
+            st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
 else:
-    c1, c2, c3, c4 = st.columns(4)
-    hp["epochs"] = int(c1.number_input("Số Epochs", 5, 500, 30, key=f"ep_{name}"))
-    hp["batch"] = int(c2.selectbox("Batch Size", [16, 32, 64, 128, 256], index=0, key=f"bs_{name}"))
-    hp["lr"] = float(c3.select_slider("Learning Rate", [1e-4, 3e-4, 5e-4, 1e-3, 3e-3], value=1e-3,
-                                      format_func=lambda x: f"{x:g}", key=f"lr_{name}"))
-    hp["hidden"] = int(c4.selectbox("Hidden Size", [16, 32, 48, 64, 128], index=3, key=f"hs_{name}"))
-    e1, e2, e3, e4, e5 = st.columns(5)
-    hp["seq_len"] = int(e1.number_input("Độ dài chuỗi (seq_len)", 3, 60, 10, key=f"sl_{name}",
-                                        help="Cửa sổ 10 ngày (Model 2 tối ưu thực nghiệm) giúp đạt RMSE thấp nhất"))
-    hp["layers"] = int(e2.number_input("Số lớp LSTM", 1, 4, 1, key=f"ly_{name}"))
-    if is_wide:
-        e3.number_input("Chiều embedding tỉnh", 0, 32, 0, disabled=True, key=f"em_{name}",
-                        help="Chế độ Wide: các tỉnh là biến nội sinh đồng thời nên không dùng province embedding")
-        hp["emb"] = 0
-    else:
-        hp["emb"] = int(e3.number_input("Chiều embedding tỉnh", 0, 32, 4, key=f"em_{name}",
-                                        help="0 = không dùng mã hóa tỉnh"))
-    hp["early"] = bool(e4.checkbox("Bật Early Stopping", value=True, key=f"es_{name}"))
-    hp["patience"] = int(e5.number_input("Patience", 2, 100, 10, key=f"pa_{name}", disabled=not hp["early"]))
-    if name in ["DeepVARX", "LSTM", "DeepVAR"]:
-        d1, d2 = st.columns(2)
-        loss_choice = d1.selectbox(
-            "Hàm mất mát (Loss Function)",
-            ["Huber (beta=1.0) — Cân bằng RMSE & Đúng hướng [Khuyên dùng]", "MSE Loss — Tối ưu hóa sai số bình phương RMSE", "Smooth L1 (beta=0.01) — Cũ"],
-            index=0,
-            key=f"loss_{name}",
-            help="Huber (beta=1.0) và MSE giúp mô hình học được bước nhảy giá thay vì co cụm về 0 (Lazy Shrinkage), giúp vượt qua Naive Benchmark"
-        )
-        if "Huber" in loss_choice:
-            hp["loss_type"] = "huber"
-            hp["huber_beta"] = 1.0
-        elif "MSE" in loss_choice:
-            hp["loss_type"] = "mse"
-            hp["huber_beta"] = 1.0
-        else:
-            hp["loss_type"] = "huber"
-            hp["huber_beta"] = 0.01
+    seq_fixed = int(hp_locked.get("seq_len", 5))
+    hidden_fixed = int(hp_locked.get("hidden", 32))
+    lr_fixed = float(hp_locked.get("lr", 1e-3))
+    batch_fixed = int(hp_locked.get("batch", 32))
+    epochs_fixed = int(hp_locked.get("epochs", 30))
+    patience_fixed = int(hp_locked.get("patience", 10))
+    early_fixed = bool(hp_locked.get("early", True))
 
-        hp["dir_weight"] = float(d2.slider("Hệ số phạt sai hướng (Direction Penalty λ)", 0.0, 0.5, 0.05, step=0.01, key=f"dw_{name}",
-                                           help="Phạt khi mô hình đoán ngược chiều biến động giá (-Δŷ·Δy > 0). Mức 0.05 giúp giữ tỷ lệ đúng hướng ~56% mà không làm méo sai số RMSE"))
-        hp["use_residual"] = st.checkbox("Bật Residual Learning (Khởi tạo 0 — Khuyên dùng để thắng Naive Benchmark)",
-                                         value=True, key=f"res_{name}",
-                                         help="Mô hình xuất phát điểm từ Naive Martingale và chỉ cập nhật khi có tín hiệu phi tuyến thực sự")
-    if name == "LSTM":
-        hp["use_attention"] = st.checkbox("Bật Temporal Attention (LSTM + Attention)", value=False, key=f"att_{name}",
-                                          help="Dùng cơ chế Temporal Attention từ modules/models/lstm_attention.py")
+    st.caption(
+        f"Siêu tham số cố định từ quy trình tối ưu Train/Validation: `seq_len* = {seq_fixed}` "
+        "(chốt từ Validation của LSTM) và Grid Search chọn theo `val_rmse` nhỏ nhất (Zero Test Leakage)."
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    hp["seq_len"] = int(c1.number_input("Độ dài chuỗi (seq_len*)", 1, 60, value=seq_fixed, disabled=True, key=f"locked_sl_{name}"))
+    hp["hidden"] = int(c2.number_input("Hidden Size", 8, 256, value=hidden_fixed, disabled=True, key=f"locked_hs_{name}"))
+    hp["lr"] = float(c3.text_input("Learning Rate", value=f"{lr_fixed:g}", disabled=True, key=f"locked_lr_{name}"))
+    hp["batch"] = int(c4.number_input("Batch Size", 8, 256, value=batch_fixed, disabled=True, key=f"locked_bs_{name}"))
+
+    if name == "DeepVAR":
+        cov_fixed = str(hp_locked.get("cov_type", "low_rank"))
+        rank_fixed = int(hp_locked.get("rank", 2))
+        e1, e2, e3, e4 = st.columns(4)
+        hp["layers"] = int(e1.number_input("Số lớp LSTM", 1, 4, value=int(hp_locked.get("layers", 1)), disabled=True, key=f"locked_ly_{name}"))
+        hp["epochs"] = int(e2.number_input("Max Epochs", 5, 500, value=epochs_fixed, disabled=True, key=f"locked_ep_{name}"))
+        hp["early"] = bool(e3.checkbox("Early Stopping", value=early_fixed, disabled=True, key=f"locked_es_{name}"))
+        hp["patience"] = int(e4.number_input("Patience", 2, 100, value=patience_fixed, disabled=True, key=f"locked_pa_{name}"))
+
+        d1, d2, d3 = st.columns(3)
+        d1.text_input("Hàm mất mát", value="Gaussian NLL", disabled=True, key=f"locked_loss_{name}")
+        d2.text_input("Hiệp phương sai Σ_t", value="Low-Rank + Diag" if cov_fixed == "low_rank" else "Diagonal", disabled=True, key=f"locked_cov_{name}")
+        d3.number_input("Rank nhân tố (V_t)", 1, 8, value=rank_fixed, disabled=True, key=f"locked_rk_{name}")
+
+        hp["emb"] = 0
+        hp["loss_type"] = "gaussian_nll"
+        hp["cov_type"] = cov_fixed
+        hp["rank"] = rank_fixed
+        hp["huber_beta"] = 1.0
+        hp["dir_weight"] = 0.0
+        hp["use_residual"] = False
+        hp["use_attention"] = False
+    else:
+        layers_fixed = int(hp_locked.get("layers", 1))
+        ltype_fixed = str(hp_locked.get("loss_type", "huber"))
+        hbeta_fixed = float(hp_locked.get("huber_beta", 1.0))
+        dw_fixed = float(hp_locked.get("dir_weight", 0.0))
+        res_fixed = bool(hp_locked.get("use_residual", True))
+        att_fixed = bool(hp_locked.get("use_attention", False))
+
+        e1, e2, e3, e4 = st.columns(4)
+        hp["layers"] = int(e1.number_input("Số lớp LSTM", 1, 4, value=layers_fixed, disabled=True, key=f"locked_ly_{name}"))
+        hp["epochs"] = int(e2.number_input("Max Epochs", 5, 500, value=epochs_fixed, disabled=True, key=f"locked_ep_{name}"))
+        hp["early"] = bool(e3.checkbox("Early Stopping", value=early_fixed, disabled=True, key=f"locked_es_{name}"))
+        hp["patience"] = int(e4.number_input("Patience", 2, 100, value=patience_fixed, disabled=True, key=f"locked_pa_{name}"))
+        hp["emb"] = 0 if is_wide else 4
+
+        d1, d2, d3 = st.columns(3)
+        loss_lbl = "Huber (beta=1.0)" if ltype_fixed == "huber" else "MSE"
+        d1.text_input("Hàm mất mát", value=loss_lbl, disabled=True, key=f"locked_loss_{name}")
+        hp["loss_type"] = ltype_fixed
+        hp["huber_beta"] = hbeta_fixed
+        hp["dir_weight"] = float(d2.number_input("Direction Penalty λ", 0.0, 0.5, value=dw_fixed, disabled=True, key=f"locked_dw_{name}"))
+        hp["use_residual"] = bool(d3.checkbox("Residual Learning", value=res_fixed, disabled=True, key=f"locked_res_{name}"))
+        hp["use_attention"] = bool(st.checkbox("Temporal Attention", value=att_fixed, disabled=True, key=f"locked_att_{name}")) if name == "LSTM" else False
+
+    with st.expander("Bằng chứng tối ưu siêu tham số trên Validation (Grid Search)", expanded=False):
+        seq_hist = best_bundle.get("seq_len_search")
+        if seq_hist:
+            st.markdown("**Bước 1 — Quét độ dài chuỗi `seq_len*` trên Validation bằng LSTM**")
+            sdf = pd.DataFrame(seq_hist)[["seq_len", "val_rmse", "val_mae", "best_epoch"]]
+            st.dataframe(sdf.style.format({"val_rmse": "{:,.2f}", "val_mae": "{:,.2f}"}).highlight_min(subset=["val_rmse"], color="#eaf4ee"),
+                         width="stretch", hide_index=True)
+        if GS_CSV_PATH.exists():
+            gs_all = pd.read_csv(GS_CSV_PATH)
+            sub_gs = gs_all[gs_all["model"] == name].sort_values(["val_rmse", "val_mae"]).head(5)
+            if not sub_gs.empty:
+                st.markdown(f"**Bước 2 — Top 5 cấu hình tối ưu trên Validation cho {name}**")
+                if name == "DeepVAR":
+                    cols_gs = ["seq_len", "hidden", "lr", "batch", "cov_type", "loss_type", "best_epoch", "val_rmse", "val_mae"]
+                else:
+                    cols_gs = ["seq_len", "hidden", "lr", "batch", "loss_type", "dir_weight", "use_attention", "best_epoch", "val_rmse", "val_mae"]
+                cols_gs = [c for c in cols_gs if c in sub_gs.columns]
+                st.dataframe(
+                    sub_gs[cols_gs].style.format({"val_rmse": "{:,.2f}", "val_mae": "{:,.2f}"}).highlight_min(subset=["val_rmse"], color="#eaf4ee"),
+                    width="stretch",
+                    hide_index=True,
+                )
+        tier1_audit = best_bundle.get("tier1_audit")
+        if tier1_audit:
+            st.markdown("**Bước 3 — Kiểm toán không gian tìm kiếm & ngân sách tuning (Tầng 1)**")
+            adf_t1 = pd.DataFrame(tier1_audit).rename(columns={
+                "model_group": "Nhóm mô hình",
+                "n_trials": "Số trial",
+                "total_tuning_sec": "Tổng thời gian (s)",
+                "mean_trial_sec": "TB / trial (s)",
+                "best_val_rmse": "Val RMSE tốt nhất",
+                "search_space": "Không gian tìm kiếm (Grid Search)",
+            })
+            st.dataframe(
+                adf_t1.style.format({
+                    "Số trial": "{:,d}",
+                    "Tổng thời gian (s)": "{:,.1f}",
+                    "TB / trial (s)": "{:.2f}",
+                    "Val RMSE tốt nhất": "{:,.2f}",
+                }),
+                width="stretch",
+                hide_index=True,
+            )
+
     if not TORCH_OK:
         st.error("Chưa cài PyTorch — chạy `pip install torch` để huấn luyện mô hình học sâu.")
-    if not is_wide:
-        st.caption(f"Mô hình Global học trên toàn panel ({len(ents)} tỉnh) nên một epoch lâu hơn nhiều so với một tỉnh; nên thử ít epoch trước.")
 
 # =============================================================================== KHỐI 3
 st.subheader("Cửa sổ huấn luyện")
@@ -241,13 +318,12 @@ if run:
     log(f"$ train --model {name} --scope {alloc['scope']} --data \"{alloc['label']}\"")
     out = {"scope": alloc["scope"], "feats": alloc["feats"], "hp": hp, "history": None, "attn": None}
     if is_linear:
-        src_info = "utils.var_model.VARModel" if name == "VAR" else "utils.varx_model.VARXModel"
         if is_wide:
-            log(f"[nạp mô hình] {src_info} (Wide Multivariate · {len(endog_list)} tỉnh nội sinh)")
+            log(f"[model] {name} (Đa tỉnh đồng thời · {len(endog_list)} biến nội sinh)")
             pred, mdl = run_wide_pkg(
                 pkg_df, meta["y_levels"], date_col, endog_list, alloc["feats"],
                 d, hp["p"], hp["q"], hp["alpha"], hp["ect"], 2, levels_in,
-                shrinkage=hp.get("shrinkage", 1.0), endog_labels=endog_labels,
+                shrinkage=hp.get("shrinkage", 1.0), endog_labels=endog_labels, d_map=meta.get("d_map"),
             )
             for i, (e, g_p) in enumerate(pred.groupby("province", sort=False), 1):
                 m = metrics(g_p["y_true"], g_p["y_pred"], g_p.get("y_prev"))
@@ -256,16 +332,13 @@ if run:
             bar.progress(1.0)
             out["model"] = mdl
         else:
-            log(f"[nạp mô hình] {src_info} (Huấn luyện {len(ents)} tỉnh theo cơ chế Local)")
+            log(f"[model] {name} (Huấn luyện riêng {len(ents)} tỉnh)")
             preds, models = [], {}
             for i, e in enumerate(ents, 1):
                 g = groups[e]
                 p_, q_ = (hp["p"], hp["q"])
-                if hp["per_prov"]:
-                    _, best = order_for(g, crit, max_p, max_q)
-                    p_, q_ = best[0], (best[1] if has_x else 0)
                 res, mdl = run_local_pkg(g, date_col, target, alloc["feats"], d, p_, q_, hp["alpha"], hp["ect"], 2,
-                                         levels_in, endog_cols=endog_list, shrinkage=hp.get("shrinkage", 1.0))
+                                         levels_in, endog_cols=endog_list, shrinkage=hp.get("shrinkage", 1.0), d_map=meta.get("d_map"))
                 res.insert(1, "province", e)
                 preds.append(res)
                 models[e] = mdl
@@ -294,25 +367,30 @@ if run:
         n_val = max(1, int(n_train_total * 0.15))
         n_train = n_train_total - n_val
 
-        log(f"[nạp mô hình] utils.deepvar_model.CoffeeDeepVAR (Mạng K={K} song song)")
-        log(f"[model] DeepVAR · {K} tỉnh song song · bậc trễ p={hp['seq_len']} · hidden=({hp['hidden']}, {max(16, hp['hidden']//2)}) · "
-            f"train/val/test={n_train}/{n_val}/{T - n_train_total}")
+        cov_type = str(hp.get("cov_type", "low_rank"))
+        rank_val = int(hp.get("rank", 2))
+        log(f"[model] DeepVAR (Salinas et al., 2019; Rangapuram et al., 2021) · {K} tỉnh · Global LSTM(hidden={hp['hidden']}, layers={hp['layers']}) · "
+            f"cov={cov_type}(r={rank_val}) · p={hp['seq_len']} · train/val/test={n_train}/{n_val}/{T - n_train_total}")
 
         cfg = DeepVARConfig(
             p=hp["seq_len"],
-            hidden=(hp["hidden"], max(16, hp["hidden"] // 2)),
-            dropout=0.1,
+            hidden=hp["hidden"],
+            num_layers=hp["layers"],
+            dropout=0.0,
+            cov_type=cov_type,
+            rank=rank_val,
+            target_mode="diff",
             lr=hp["lr"],
             batch_size=hp["batch"],
             max_epochs=hp["epochs"],
             patience=hp["patience"] if hp["early"] else hp["epochs"] + 1,
-            seed=42
+            seed=42,
         )
         model = DeepVAR(cfg, device="cpu")
 
         def cb(ep, total, trl, val):
             bar.progress(min(1.0, ep / total))
-            log(f"Epoch {ep:03d}/{total:03d} - train_mse: {trl:.5f} - val_mse: {val:.5f}")
+            log(f"Epoch {ep:03d}/{total:03d} - train_nll: {trl:.5f} - val_nll: {val:.5f}")
 
         model.fit(Y_arr, None, n_train, n_val, verbose=0, progress_cb=cb)
         if hp["early"]:
@@ -351,18 +429,14 @@ if run:
         n_in = len(data["cols"])
         if name == "DeepVARX":
             Cls = DeepVARX
-            src_name = "utils.deepvarx_model.CoffeeDeepVARX"
         elif name == "LSTM" and hp.get("use_attention"):
             Cls = LSTMAttentionForecaster
-            src_name = "modules.models.lstm_attention.LSTMAttentionForecaster (Temporal Attention)"
         else:
             Cls = LSTMForecaster
-            src_name = f"utils.lstm_model.CoffeeLSTM ({name})"
 
         use_res = hp.get("use_residual", True)
-        model = Cls(n_in, hp["hidden"], hp["layers"], 0.1, n_prov_emb, emb_dim, residual=use_res, n_out=n_out)
-        log(f"[nạp mô hình] {src_name} (Residual Learning: {'Bật' if use_res else 'Tắt'})")
-        log(f"[model] {name} · {n_in} biến vào · {n_out} biến ra · hidden={hp['hidden']} · embedding tỉnh={emb_dim} · "
+        model = Cls(n_in, hp["hidden"], hp["layers"], 0.1 if hp["layers"] > 1 else 0.0, n_prov_emb, emb_dim, residual=use_res, n_out=n_out)
+        log(f"[model] {name} (Residual Learning: {'Bật' if use_res else 'Tắt'}) · {n_in} biến vào · {n_out} biến ra · hidden={hp['hidden']} · "
             f"windows train/val/test={len(data['Xtr']):,}/{len(data['Xva']):,}/{len(data['Xte']):,}")
 
         def cb(ep, total, trl, val):
@@ -421,19 +495,15 @@ if run:
         f"{out['seconds']:.1f}s")
     naive_smape_txt = f" · sMAPE={naive_m['sMAPE (%)']:.2f}%" if "sMAPE (%)" in naive_m else ""
     naive_r2_txt = f" · R²={naive_m['R²']:.4f}" if "R²" in naive_m else ""
-    log(f"[so sánh] Naive Benchmark (giữ nguyên giá hôm trước): RMSE={naive_rmse:,.1f} · MAE={naive_mae:,.1f}{naive_smape_txt}{naive_r2_txt}")
-    if avg['RMSE'] < naive_rmse:
-        log(f"[kết quả] Mô hình {name} có sai số RMSE thấp hơn Naive Benchmark ({naive_rmse - avg['RMSE']:,.1f} VNĐ/kg).")
-    elif abs(avg['RMSE'] - naive_rmse) < 100:
-        log(f"[kết quả] Mô hình {name} có sai số tương đương Naive Benchmark.")
+    log(f"[benchmark] Naive: RMSE={naive_rmse:,.1f} · MAE={naive_mae:,.1f}{naive_smape_txt}{naive_r2_txt}")
 
     out["log"] = "\n".join(lines)
     store[name] = out
     st.session_state["results"] = store
 
     from modules.result_manager import save_model_run
-    saved_paths = save_model_run(name, out, alloc_info=alloc, meta=meta)
-    st.success(f"Đã hoàn thành huấn luyện {name} ({alloc['scope']}) và lưu kết quả vào data/results/.")
+    save_model_run(name, out, alloc_info=alloc, meta=meta)
+    st.info(f"Đã hoàn thành huấn luyện {name} ({alloc['scope']}) và lưu kết quả vào data/results/.")
     st.toast(f"Đã lưu kết quả của mô hình {name}.")
 elif prev is not None:
     bar.progress(1.0)

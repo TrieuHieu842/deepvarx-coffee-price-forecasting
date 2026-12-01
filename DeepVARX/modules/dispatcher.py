@@ -5,16 +5,21 @@ import json
 import numpy as np
 import pandas as pd
 
-from modules.data_utils import DATA_PROC
+from modules.data_utils import DATA_PROC, compute_d_map
 
 PKG_FILES = {"A": "train_test_A_base.csv", "B": "train_test_B_expanded_diff.csv", "C": "train_test_C_expanded_scaled.csv"}
 
 
-def _diff(df: pd.DataFrame, ent: pd.Series | None, cols: list[str], d: int) -> pd.DataFrame:
+def _diff(df: pd.DataFrame, ent: pd.Series | None, cols: list[str], d: int,
+          d_map: dict[str, int] | None = None) -> tuple[pd.DataFrame, int]:
     x = df[cols].copy()
-    for _ in range(d):
-        x = x.groupby(ent, observed=True).diff() if ent is not None else x.diff()
-    return x
+    max_d = 0
+    for c in cols:
+        dc = int(d_map.get(c, d)) if d_map is not None else int(d)
+        max_d = max(max_d, dc)
+        for _ in range(dc):
+            x[c] = x[c].groupby(ent, observed=True).diff() if ent is not None else x[c].diff()
+    return x, max_d
 
 
 def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, target: str, base: list[str],
@@ -50,17 +55,19 @@ def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, t
         ent = m[entity_col]
         y_levels = None
 
+    cols_all = all_endog + [c for c in ext if c not in all_endog]
+    tr = m["split"] == "train"
+    d_map = compute_d_map(m.loc[tr], cols_all, max_d=int(d))
+
     def diff_pkg(cols):
         all_c = all_endog + [c for c in cols if c not in all_endog]
-        x = _diff(m, ent, all_c, d)
+        x, _ = _diff(m, ent, all_c, d, d_map=d_map)
         return pd.concat([m[keep], x], axis=1).dropna(subset=all_c).reset_index(drop=True)
 
     def level_pkg(cols):
         all_c = all_endog + [c for c in cols if c not in all_endog]
         return pd.concat([m[keep], m[all_c]], axis=1).reset_index(drop=True)
 
-    cols_all = all_endog + [c for c in ext if c not in all_endog]
-    tr = m["split"] == "train"
     if is_wide:
         mu = m.loc[tr, cols_all].mean()
         sd = m.loc[tr, cols_all].std().replace(0, 1.0).fillna(1.0)
@@ -84,6 +91,7 @@ def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, t
         "scalers": scalers,
         "entities": entities,
         "d": int(d),
+        "d_map": d_map,
         "base_model": base_model,
         "A_mode": "levels" if base_model == "VECM" else "diff",
         "train_end": pd.Timestamp(train_end),
@@ -126,6 +134,11 @@ def load_saved_packages() -> tuple[dict, dict] | tuple[None, None]:
             meta = json.load(fp)
         meta["train_end"] = pd.Timestamp(meta["train_end"])
         pk = {k: pd.read_csv(DATA_PROC / f) for k, f in PKG_FILES.items()}
+        if "y_levels" not in meta or meta["y_levels"] is None:
+            dcol = meta.get("date_col", "date")
+            ecols = meta.get("endog_cols") or [meta.get("target", "price_dak_lak")]
+            if meta.get("A_mode") == "levels" and all(c in pk["A"].columns for c in [dcol] + ecols):
+                meta["y_levels"] = pk["A"][[dcol] + ecols].copy()
         return pk, meta
     except Exception:
         return None, None

@@ -4,9 +4,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from modules.data_utils import INTERP_METHODS, ROOT, list_data_files, numeric_columns
-from modules.feature_selection import high_corr_pairs, suggest_multicollinearity_drops, vif_table
+from modules.feature_selection import (detect_level_return_duplicates, high_corr_pairs,
+                                       suggest_multicollinearity_drops, vif_table)
 from modules.panel_data import (build_passport, build_wide_passport, detect_columns, entity_frame,
-                                find_default_file, fingerprint, is_endog_derived_col, make_demo_panel,
+                                find_default_file, fingerprint, is_endog_derived_col,
+                                is_prelagged_or_ecm_col,
                                 normalize_panel, normalize_wide, panel_diff_train_z, panel_gap_report,
                                 panel_interpolate, panel_zero_diff, province_display_labels, read_table,
                                 train_end_from_ratio, validate_panel, validate_wide, wide_diff_train_z,
@@ -14,9 +16,8 @@ from modules.panel_data import (build_passport, build_wide_passport, detect_colu
 from modules.ui import reset_downstream, setup_page, step_box
 
 setup_page("1 · Tải dữ liệu & Làm sạch")
-st.title("Trang 1 · Tải dữ liệu & Làm sạch toàn cục")
-st.caption("Tự động nhận diện cấu trúc **Panel dọc** (có cột `province`) hoặc **Bảng rộng đa tỉnh** (như `data_daily_clean_v2.csv`, "
-           "nơi các cột giá tỉnh Việt Nam là biến nội sinh Y và các cột ngoại sinh X giữ nguyên).")
+st.title("Trang 1 · Tải dữ liệu & Làm sạch")
+st.caption("Nhận diện cấu trúc dữ liệu (bảng rộng đa tỉnh hoặc panel dọc), xử lý khuyết thiếu và kiểm tra đa cộng tuyến trên tập TRAIN.")
 
 tab1, tab2, tab3 = st.tabs(["Tải & Tổng quan dữ liệu", "Khoảng trống & Nội suy", "Biến tĩnh, Đa cộng tuyến"])
 
@@ -96,9 +97,7 @@ with tab1:
             use_picked = st.button("Nạp file đã chọn từ data/", use_container_width=True)
         else:
             picked_file, use_picked = None, False
-        b1, b2 = st.columns(2)
-        use_default = b1.button("Dữ liệu mặc định", use_container_width=True)
-        use_demo = b2.button("Demo (9 tỉnh)", use_container_width=True)
+        use_default = st.button("Dữ liệu mặc định", use_container_width=True)
         dflt = find_default_file()
         if dflt:
             st.caption(f"Mặc định: `{dflt.name}`")
@@ -111,8 +110,6 @@ with tab1:
             payload = (dflt.name, dflt.read_bytes())
         else:
             st.warning("Không tìm thấy file mặc định.")
-    elif use_demo:
-        payload = ("demo_panel.csv", make_demo_panel().to_csv(index=False).encode("utf-8"))
     elif up is not None:
         data_u = up.getvalue()
         fp_u = fingerprint(data_u)
@@ -218,10 +215,10 @@ with tab1:
         if apply or auto:
             if mode_pick == "wide":
                 if init_wide(tbl, meta, date_col, endog_pick, target_pick, dayfirst, dup_policy):
-                    st.success("Đã khởi tạo hệ sinh thái dữ liệu bảng rộng đa tỉnh (các tỉnh VN là biến nội sinh).")
+                    st.info("Đã khởi tạo hệ dữ liệu bảng rộng đa tỉnh.")
             else:
                 if init_panel(tbl, meta, date_col, entity_cols, target_pick, dayfirst, dup_policy):
-                    st.success("Đã khởi tạo hệ sinh thái dữ liệu bảng (Panel Data).")
+                    st.info("Đã khởi tạo hệ dữ liệu bảng (Panel Data).")
 
     master = st.session_state.get("df_master")
     if master is not None:
@@ -250,23 +247,6 @@ with tab1:
         p2.caption("10 dòng cuối")
         p2.dataframe(master.tail(10), width="stretch")
 
-        st.markdown("#### 4 · Xác nhận cấu trúc")
-        if is_wide:
-            lbls = pp["endog_labels"]
-            endog_desc = ", ".join(f"**{lbls.get(c, c)}** (`{c}`)" for c in pp["endog_cols"])
-            st.success(
-                f"Dữ liệu được nhận diện là dạng **Bảng rộng đa tỉnh (Wide Multivariate)** — không phải Panel dọc. "
-                f"Hệ thống giữ nguyên **{pp['rows']:,}** ngày quan sát; gom **{len(pp['endog_cols'])}** cột giá tỉnh Việt Nam "
-                f"làm biến nội sinh Y ({endog_desc}) và giữ nguyên **{len(pp['exog_cols'])}** cột ngoại sinh X."
-            )
-            if pp["derived_endog"]:
-                st.info(
-                    "Các cột lợi suất phái sinh từ giá nội sinh được tự động tách khỏi danh sách ngoại sinh X để tránh rò rỉ: "
-                    + ", ".join(f"`{c}`" for c in pp["derived_endog"])
-                )
-        else:
-            st.success(f"Dữ liệu được nhận diện là dạng **Panel Data** (đa không gian). Đã ghi nhận "
-                       f"**{pp['n_entities']}** địa phương, toàn bộ **{pp['rows']:,}** dòng được bảo toàn (không gộp).")
         if pp["bad_dates"]:
             st.warning(f"{pp['bad_dates']:,} dòng có ngày không đọc được đã bị loại. Nếu ngày dạng dd/mm/yyyy, hãy tick "
                        "“day-first” rồi áp dụng lại.")
@@ -293,11 +273,21 @@ with tab1:
                        f"{pp['bytes'] / 1e6:.2f} MB")
 
         st.divider()
-        train_ratio = st.slider("Tỷ lệ TRAIN (theo ngày — chung cho mọi tỉnh)", 0.5, 0.95,
-                                float(st.session_state.get("train_ratio", 0.70)), 0.05)
+        train_ratio = 0.70
         st.session_state["train_ratio"] = train_ratio
         te_ = train_end_from_ratio(master, pp["date_col"], train_ratio)
-        st.caption(f"TRAIN đến hết ngày **{te_:%d/%m/%Y}**; sau mốc này là TEST cho **mọi** tỉnh (tránh rò rỉ).")
+        all_dts = pd.to_datetime(master[pp["date_col"]]).sort_values().reset_index(drop=True)
+        tr_dts = all_dts[all_dts <= pd.Timestamp(te_)].reset_index(drop=True)
+        val_cut_idx = max(1, min(len(tr_dts) - 1, int(len(tr_dts) * 0.85)))
+        sub_tr_end = tr_dts.iloc[val_cut_idx - 1]
+        val_start = tr_dts.iloc[val_cut_idx]
+        te_after = all_dts[all_dts > pd.Timestamp(te_)]
+        test_start = te_after.iloc[0] if len(te_after) else te_
+        st.info(
+            f"**Train (70%):** từ {pp['min_date']:%d/%m/%Y} đến hết ngày {te_:%d/%m/%Y} "
+            f"*(nhóm học sâu dùng **59.5% Train** đến {sub_tr_end:%d/%m/%Y} và **10.5% Validation** từ {val_start:%d/%m/%Y} đến {te_:%d/%m/%Y})*  \n"
+            f"**Test (30%):** từ ngày {test_start:%d/%m/%Y} tới {pp['max_date']:%d/%m/%Y}"
+        )
 
 if st.session_state.get("df_master") is None:
     with tab2:
@@ -314,11 +304,11 @@ endog_cols = meta_p.get("endog_cols") or [target]
 endog_labels = meta_p.get("endog_labels") or {}
 num_cols = meta_p["num_cols"]
 if is_wide:
-    x_all = [c for c in num_cols if c not in endog_cols]
+    x_all = [c for c in num_cols if c not in endog_cols and not is_prelagged_or_ecm_col(c)]
     check_cols = endog_cols + x_all
 else:
-    x_all = [c for c in num_cols if c != target]
-    check_cols = num_cols
+    x_all = [c for c in num_cols if c != target and not is_prelagged_or_ecm_col(c)]
+    check_cols = [target] + x_all
 train_end = train_end_from_ratio(master, date_col, st.session_state.get("train_ratio", 0.7))
 
 
@@ -335,14 +325,12 @@ def cached_interp_wide(master_, date_col_, cols_, train_end_, method_):
 # =============================================================================== TAB 2
 with tab2:
     if is_wide:
-        step_box("Khoảng trống được đo trên từng cột (nội sinh &amp; ngoại sinh). Nội suy <b>chống look-ahead</b>: "
-                 "đoạn TRAIN dùng phương pháp đã chọn (chỉ nội suy bên trong), đoạn TEST chỉ forward-fill.")
+        step_box("Đo khoảng trống theo từng cột. Nội suy <b>chống rò rỉ</b>: tập TRAIN dùng phương pháp đã chọn; tập TEST chỉ forward-fill.")
         rep = wide_gap_report(master, date_col, check_cols, train_end)
         gap_col = "Max gap (dòng)"
         protected = set(endog_cols)
     else:
-        step_box("Khoảng trống được đo <b>trong từng tỉnh</b> (không qua ranh giới hai tỉnh). Nội suy <b>chống look-ahead</b>: "
-                 "đoạn TRAIN dùng phương pháp đã chọn (chỉ nội suy bên trong), đoạn TEST chỉ forward-fill. Cùng một mốc ngày cho mọi tỉnh.")
+        step_box("Đo khoảng trống trong từng tỉnh. Nội suy <b>chống rò rỉ</b>: tập TRAIN dùng phương pháp đã chọn; tập TEST chỉ forward-fill.")
         rep = panel_gap_report(master, entity_col, check_cols, date_col, train_end)
         gap_col = "Max gap (dòng, trong 1 tỉnh)"
         protected = {target}
@@ -353,7 +341,7 @@ with tab2:
     method_label = c3.selectbox("Phương pháp nội suy", list(INTERP_METHODS))
     method = INTERP_METHODS[method_label]
     rep["Đề xuất loại"] = np.where((~rep["Biến"].isin(protected)) & ((rep[gap_col] > gap_thr)
-                                                                      | (rep["% khuyết (toàn bộ)"] > miss_thr)), "🗑️ Loại", "")
+                                                                      | (rep["% khuyết (toàn bộ)"] > miss_thr)), "Đề xuất loại", "")
     st.dataframe(rep.sort_values(gap_col, ascending=False), width="stretch", hide_index=True)
     drop_gap = st.multiselect("Biến X bị loại ở bước khoảng trống", x_all,
                               default=rep.loc[rep["Đề xuất loại"] != "", "Biến"].tolist())
@@ -379,76 +367,81 @@ with tab2:
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=a_[date_col], y=a_[pv], name="Gốc (có khuyết)", mode="lines+markers", marker=dict(size=3)))
         fig.add_trace(go.Scatter(x=b_[date_col], y=b_[pv], name=f"Sau nội suy ({method_label})", line=dict(dash="dot")))
-        fig.add_vline(x=train_end, line_dash="dash", annotation_text="TRAIN | TEST")
-        fig.update_layout(height=320, margin=dict(t=30, b=10), legend=dict(orientation="h"))
+        fig.add_vline(x=train_end, line_dash="dash", annotation_text="TRAIN | TEST", annotation_position="top left")
+        fig.update_layout(height=340, margin=dict(t=48, b=30), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
         st.plotly_chart(fig, width="stretch")
 
     if is_wide:
         n_x_kept = len([c for c in after_cols if c not in endog_cols])
-        st.success(f"Sau bước này: {len(endog_cols)} biến nội sinh Y · {n_x_kept} biến X · {len(interp):,} ngày.")
+        st.info(f"Sau bước này: {len(endog_cols)} biến nội sinh Y · {n_x_kept} biến X · {len(interp):,} ngày.")
     else:
-        st.success(f"Sau bước này: {len(after_cols) - 1} biến X · {len(interp):,} dòng · {interp[entity_col].nunique()} tỉnh.")
+        st.info(f"Sau bước này: {len(after_cols) - 1} biến X · {len(interp):,} dòng · {interp[entity_col].nunique()} tỉnh.")
 
 # =============================================================================== TAB 3
 with tab3:
     if is_wide:
-        step_box("Loại biến X có tỷ lệ sai phân bằng 0 cao (tần suất giả) trên đoạn TRAIN; rồi kiểm tra đa cộng tuyến "
-                 "bằng ρ và VIF trên <b>sai phân bậc 1 đoạn TRAIN</b>.")
+        step_box("Lọc biến X bất biến (tỷ lệ Δ = 0 cao) và kiểm tra đa cộng tuyến (ρ, VIF) trên <b>sai phân bậc 1 tập TRAIN</b>.")
         x_after = [c for c in after_cols if c not in endog_cols]
         zd_series = wide_zero_diff(interp, date_col, x_after, train_end) if x_after else pd.Series(dtype=float)
     else:
-        step_box("Loại biến X có tỷ lệ sai phân bằng 0 cao (tần suất giả) — tính <b>trong từng tỉnh</b>; rồi lọc đa cộng tuyến "
-                 "bằng ρ và VIF trên <b>sai phân bậc 1 xếp chồng của đoạn TRAIN toàn panel</b> (sai phân trong từng tỉnh, không băng qua ranh giới tỉnh).")
+        step_box("Lọc biến X bất biến (tỷ lệ Δ = 0 cao) và kiểm tra đa cộng tuyến (ρ, VIF) theo từng tỉnh trên <b>sai phân bậc 1 tập TRAIN</b>.")
         x_after = [c for c in after_cols if c != target]
         zd_series = panel_zero_diff(interp, date_col, entity_col, x_after, train_end) if x_after else pd.Series(dtype=float)
 
     zr = pd.DataFrame({"Biến": x_after, "Tỷ lệ Δ=0 (TRAIN)": zd_series.to_numpy()})
     s1, s2 = st.columns([1, 2])
     static_thr = s1.slider("Ngưỡng tỷ lệ Δ=0", 0.1, 1.0, 0.95, 0.05,
-                           help="Chỉ loại các biến hầu như bất biến (ví dụ >95% ngày không đổi). Đặt cao để giữ biến mùa vụ/tồn kho.")
-    zr["Đề xuất loại"] = np.where(zr["Tỷ lệ Δ=0 (TRAIN)"] >= static_thr, "🗑️ Loại", "")
+                           help="Loại các biến hầu như bất biến trên tập TRAIN.")
+    zr["Đề xuất loại"] = np.where(zr["Tỷ lệ Δ=0 (TRAIN)"] >= static_thr, "Đề xuất loại", "")
     with s2:
         st.dataframe(zr.style.format({"Tỷ lệ Δ=0 (TRAIN)": "{:.1%}"}), width="stretch", hide_index=True)
 
-    keep_all_x = st.checkbox("Giữ lại toàn bộ biến nghiên cứu (Không tự động ép loại biến)", value=True,
-                             help="Bỏ chọn nếu muốn hệ thống tự động loại bớt biến theo ngưỡng")
-
-    drop_static = st.multiselect("Biến X bị loại (tần suất giả / đứng yên)", x_after,
-                                 default=[] if keep_all_x else zr.loc[zr["Đề xuất loại"] != "", "Biến"].tolist())
+    drop_static = st.multiselect("Biến X bị loại (tần suất giả / bất biến)", x_after,
+                                 default=zr.loc[zr["Đề xuất loại"] != "", "Biến"].tolist())
     cand = [c for c in x_after if c not in drop_static]
     removal_multi = pd.DataFrame(columns=["Biến", "Lý do", "Đại diện giữ lại"])
     drop_multi, final_x = [], cand
     if len(cand) >= 2:
-        if is_wide:
-            dtr = wide_diff_train_z(interp, date_col, [target] + cand, train_end)
-        else:
-            dtr = panel_diff_train_z(interp, date_col, entity_col, [target] + cand, train_end)
         k1, k2, k3 = st.columns(3)
         corr_method = k1.radio("Tương quan", ["pearson", "spearman"], horizontal=True)
         rho_thr = k2.slider("Ngưỡng |ρ|", 0.5, 0.99, 0.95, 0.01)
         vif_thr = k3.slider("Ngưỡng VIF", 3.0, 50.0, 20.0, 1.0)
-        corr = dtr[cand].corr(method=corr_method)
-        hm = go.Figure(go.Heatmap(z=corr.values, x=corr.columns, y=corr.index, zmin=-1, zmax=1, colorscale="RdBu",
-                                  reversescale=True, text=corr.round(2).values, texttemplate="%{text}"))
-        hm.update_layout(height=420, margin=dict(t=30, b=10), title=f"Tương quan của ΔX (TRAIN, {len(dtr):,} quan sát)")
-        h1, h2 = st.columns([3, 2])
-        h1.plotly_chart(hm, width="stretch")
-        with h2:
-            st.markdown("**Cặp biến |ρ| vượt ngưỡng**")
-            pairs = high_corr_pairs(dtr[cand], rho_thr, corr_method)
-            st.dataframe(pairs if len(pairs) else pd.DataFrame({"Kết quả": ["Không có cặp nào"]}), width="stretch",
-                         hide_index=True)
-            st.markdown("**VIF hiện tại**")
-            st.dataframe(vif_table(dtr[cand]), width="stretch", hide_index=True)
-        removal_multi = suggest_multicollinearity_drops(dtr, target, cand, rho_thr, vif_thr, corr_method)
-        drop_multi = st.multiselect("Biến X bị loại (đa cộng tuyến — giữ 1 đại diện/cụm)", cand,
-                                    default=[] if keep_all_x else removal_multi["Biến"].tolist())
+        if is_wide:
+            tr_lvl = interp[interp[date_col] <= train_end].sort_values(date_col)[cand]
+        else:
+            tr_lvl = interp[interp[date_col] <= train_end].sort_values([entity_col, date_col])[cand]
+        dup_lr = detect_level_return_duplicates(tr_lvl, cand, rho_thr)
+        cand_nodup = [c for c in cand if c not in set(dup_lr["Biến"])]
+        if len(cand_nodup) >= 2:
+            if is_wide:
+                dtr = wide_diff_train_z(interp, date_col, [target] + cand_nodup, train_end)
+            else:
+                dtr = panel_diff_train_z(interp, date_col, entity_col, [target] + cand_nodup, train_end)
+            corr = dtr[cand_nodup].corr(method=corr_method)
+            hm = go.Figure(go.Heatmap(z=corr.values, x=corr.columns, y=corr.index, zmin=-1, zmax=1, colorscale="RdBu",
+                                      reversescale=True, text=corr.round(2).values, texttemplate="%{text}"))
+            hm.update_layout(height=440, margin=dict(t=48, b=40), title=f"Tương quan của ΔX (TRAIN, {len(dtr):,} quan sát)")
+            h1, h2 = st.columns([3, 2])
+            h1.plotly_chart(hm, width="stretch")
+            with h2:
+                st.markdown("**Cặp biến |ρ| vượt ngưỡng**")
+                pairs = high_corr_pairs(dtr[cand_nodup], rho_thr, corr_method)
+                st.dataframe(pairs if len(pairs) else pd.DataFrame({"Kết quả": ["Không có cặp nào"]}), width="stretch",
+                             hide_index=True)
+                st.markdown("**VIF hiện tại**")
+                st.dataframe(vif_table(dtr[cand_nodup]), width="stretch", hide_index=True)
+            multi_drops = suggest_multicollinearity_drops(dtr, target, cand_nodup, rho_thr, vif_thr, corr_method)
+        else:
+            multi_drops = pd.DataFrame(columns=["Biến", "Lý do", "Đại diện giữ lại"])
+        removal_multi = pd.concat([dup_lr, multi_drops], ignore_index=True)
+        drop_multi = st.multiselect("Biến X bị loại (trùng biến mức–lợi suất / đa cộng tuyến)", cand,
+                                    default=removal_multi["Biến"].tolist())
         final_x = [c for c in cand if c not in drop_multi]
     else:
         st.info("Còn ít hơn 2 biến X — bỏ qua lọc đa cộng tuyến.")
 
     st.divider()
-    st.subheader("Đầu ra → st.session_state")
+    st.subheader("Tổng hợp biến sau tiền xử lý")
     log = [(v, "Khoảng trống", f"max gap > {gap_thr} hoặc % khuyết > {miss_thr}%") for v in drop_gap]
     log += [(v, "Tần suất giả", f"Tỷ lệ Δ=0 ≥ {static_thr:.0%}") for v in drop_static]
     for v in drop_multi:
@@ -463,28 +456,9 @@ with tab3:
         st.dataframe(log_df if len(log_df) else pd.DataFrame({"Nhật ký loại biến": ["Chưa loại biến nào"]}),
                      width="stretch", hide_index=True)
 
-    def _default_model2_exog(cols_avail, exclude_cols):
-        ret_order = [
-            "ret_london", "ret_arabica", "ret_brent", "ret_dxy", "ret_usd_vnd",
-            "temp_mean", "precip_nasa", "humidity_air",
-            "temp_mean_ch", "precip_nasa_ch", "humidity_air_ch",
-        ]
-        lvl_order = [
-            "london_price_usd_ton", "arabica_price_usd_lb", "brent_price_usd_barrel", "dxy_index", "usd_vnd_rate",
-            "temp_mean", "precip_nasa", "humidity_air",
-            "temp_mean_ch", "precip_nasa_ch", "humidity_air_ch",
-        ]
-        excl = set(exclude_cols)
-        out = [c for c in ret_order if c in cols_avail and c not in excl]
-        if len(out) < 5:
-            out = [c for c in lvl_order if c in cols_avail and c not in excl]
-        if not out:
-            out = [c for c in cols_avail if c not in excl and not c.startswith("ecm_") and not c.endswith(("_lag1", "_lag2"))][:8]
-        return out
-
     if is_wide:
         primary_y = st.selectbox(
-            "Biến nội sinh trọng tâm Y₁ (dùng làm chuẩn đối chiếu cho kiểm định ở Trang 2–3)",
+            "Biến mục tiêu tham chiếu chính (dùng làm chuẩn sắp thứ tự cột Y)",
             endog_cols,
             index=endog_cols.index(target) if target in endog_cols else 0,
             format_func=lambda c: f"{endog_labels.get(c, c)} ({c})",
@@ -494,8 +468,6 @@ with tab3:
             clean = interp[[date_col] + ordered_endog + final_x].copy()
             wide_df = clean.set_index(date_col).sort_index()
             reset_downstream("raw")
-
-            default_exog = _default_model2_exog(clean.columns, ordered_endog)
 
             pm_new = dict(meta_p, target=primary_y, endog_cols=ordered_endog)
             st.session_state.update(
@@ -511,11 +483,10 @@ with tab3:
                 removal_log=log_df,
                 endog_cols=ordered_endog,
                 chosen_endog=ordered_endog,
-                exog_cols=default_exog,
-                chosen_x_features=default_exog,
+                exog_cols=list(final_x),
             )
-            st.success(f"Đã lưu dữ liệu sạch đa tỉnh ({len(clean):,} ngày · {len(ordered_endog)} biến nội sinh Y · "
-                       f"{len(final_x)} biến ngoại sinh X). Chuyển sang **Trang 2**.")
+            st.info(f"Đã lưu dữ liệu sạch đa tỉnh ({len(clean):,} ngày · {len(ordered_endog)} biến nội sinh Y · "
+                    f"{len(final_x)} biến ngoại sinh X). Chuyển sang **Trang 2**.")
     else:
         min_cov = st.slider("Độ phủ dữ liệu tối thiểu của tỉnh đại diện", 0.5, 1.0, 0.8, 0.05)
         pt = proxy_table(interp, date_col, entity_col, target, train_end, min_cov)
@@ -530,7 +501,6 @@ with tab3:
             default_endog = [c for c in ["price_vnd_kg", "coffee_price_vn"] if c in clean.columns]
             if not default_endog:
                 default_endog = [target]
-            default_exog = _default_model2_exog(clean.columns, default_endog)
 
             st.session_state.update(
                 data_mode="panel",
@@ -543,11 +513,10 @@ with tab3:
                 removal_log=log_df,
                 endog_cols=default_endog,
                 chosen_endog=default_endog,
-                exog_cols=default_exog,
-                chosen_x_features=default_exog,
+                exog_cols=list(final_x),
             )
-            st.success(f"Đã lưu df_clean_panel ({len(clean):,} dòng, {clean[entity_col].nunique()} tỉnh) và chuỗi đại diện "
-                       f"**{proxy}** ({len(proxy_df):,} dòng). Chuyển sang **Trang 2**.")
+            st.info(f"Đã lưu dữ liệu sạch ({len(clean):,} dòng, {clean[entity_col].nunique()} tỉnh) và chuỗi đại diện "
+                    f"**{proxy}** ({len(proxy_df):,} dòng). Chuyển sang **Trang 2**.")
 
     if st.session_state.get("df_clean_panel") is not None:
         if is_wide:
@@ -556,3 +525,4 @@ with tab3:
         else:
             st.caption(f"Đang lưu: {len(st.session_state['x_cols'])} biến X · panel {len(st.session_state['df_clean_panel']):,} dòng · "
                        f"tỉnh đại diện {st.session_state['proxy_province']}.")
+        st.page_link("pages/2_Kiem_dinh_Tuyen_tinh.py", label="Chuyển sang Trang 2 · Kiểm định tuyến tính")

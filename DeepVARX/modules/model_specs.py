@@ -11,7 +11,7 @@ PROFILES = {
         "pros": ["Đơn giản, dễ diễn giải", "Lý thuyết thống kê hoàn thiện"],
         "cons": ["Phân rã nhanh khi số biến tăng (Curse of Dimensionality)", "Chỉ nắm bắt quan hệ tuyến tính",
                  "Không dùng biến ngoại sinh"],
-        "impl": "OLS trên chuỗi giá đã sai phân bậc d, chạy RIÊNG TỪNG TỈNH (Local) hoặc đồng thời K tỉnh ở chế độ Wide; dự báo 1 bước rồi quy đổi về VNĐ/kg.",
+        "impl": "OLS trên chuỗi sai phân bậc d (hoặc mức gốc khi không sai phân), dự báo 1 bước rồi quy đổi về VNĐ/kg.",
     },
     "VARX": {
         "title": "VARX (VAR with Exogenous Variables)", "family": "linear",
@@ -19,7 +19,7 @@ PROFILES = {
         "use": "Đánh giá tác động tuyến tính của biến ngoại sinh đã được Granger xác nhận.",
         "pros": ["Khai thác thông tin vĩ mô, thời tiết (X)"],
         "cons": ["Nhạy cảm với đa cộng tuyến", "Dễ overfit nếu chọn sai biến X"],
-        "impl": "Dùng j = 1..q (không dùng X_t) để dự báo 1 bước không cần X tương lai. Nếu Johansen cho r > 0 (VECM), thêm số hạng hiệu chỉnh sai số ECT = β′Z_t (β từ Johansen, ước lượng trên TRAIN).",
+        "impl": "Dùng trễ j = 1..q (không dùng X_t) để dự báo 1 bước không cần X tương lai; bổ sung số hạng hiệu chỉnh sai số ECT nếu Johansen r > 0.",
     },
     "LSTM": {
         "title": "LSTM (Long Short-Term Memory)", "family": "deep",
@@ -28,27 +28,30 @@ PROFILES = {
         "use": "Cơ chế cổng (Forget, Input, Output) kiểm soát luồng thông tin theo thời gian.",
         "pros": ["Nắm bắt phụ thuộc dài hạn", "Không cần dữ liệu phải dừng hoá"],
         "cons": ["Hộp đen (Black-box), khó giải thích biến nào đóng góp nhiều nhất"],
-        "impl": "Một mạng nhận chuỗi (Y + X) trượt theo thời gian (Panel: + embedding tỉnh; Wide: dự báo đồng thời K tỉnh). Không có Attention mặc định.",
+        "impl": "Mạng hồi quy trượt theo chuỗi (Y + X), hỗ trợ dự báo đồng thời các biến nội sinh.",
     },
     "DeepVAR": {
-        "title": "DeepVAR", "family": "deep",
-        "latex": [r"Y_t = f_\theta\!\left(Y_{t-1}, \dots, Y_{t-p}\right) + \epsilon_t"],
-        "use": "Tham số hoá trực tiếp phương trình VAR bằng mạng nơ-ron song song K MLP (Altmeyer et al., 2021), loại bỏ ràng buộc tuyến tính. "
-               "So sánh trực tiếp với VAR để thấy tác dụng của phi tuyến trên cùng chuỗi Y.",
-        "pros": ["Bắt được động lực phi tuyến của chính Y trên toàn bộ K tỉnh", "Kiến trúc equation-by-equation không rò rỉ tương lai"],
-        "cons": ["Không dùng biến ngoại sinh", "Hộp đen"],
-        "impl": "Mạng nơ-ron song song K MLP từ modules/models/deepvar.py (fit đồng thời K tỉnh, dự báo rolling 1-step về VNĐ/kg).",
+        "title": "DeepVAR (Salinas et al., 2019; Rangapuram et al., 2021)", "family": "deep",
+        "latex": [r"\Theta_t = \Psi(y_{t-1:t-p}, h_{t-1}; \Phi) = (\mu_t, \Sigma_t),\qquad \Sigma_t = D_t + V_t V_t^\top",
+                  r"\mathcal{L}_{\text{NLL}}(\Phi) = -\sum_t \log p(\Delta Y_t \mid \mu_t, \Sigma_t)"],
+        "use": "Kiến trúc tự hồi quy đa biến chuẩn công bố của Salinas et al. (NeurIPS 2019) và Rangapuram et al. (ICML 2021): "
+               "dùng một mạng hồi quy toàn cục (Global LSTM) chia sẻ tham số trên toàn bộ K chuỗi nội sinh Y và tham số hóa phân phối chuẩn đa biến N(mu_t, Sigma_t).",
+        "pros": ["Mô hình chuẩn học thuật được công bố rộng rãi, nắm bắt phi tuyến và tương quan chéo qua trạng thái ẩn chung và hiệp phương sai Low-Rank",
+                 "Khử xu hướng sai phân bậc 1 kết hợp Gaussian NLL giúp ổn định trên chuỗi giá không dừng"],
+        "cons": ["Thuần nội sinh (không dùng biến ngoại sinh X)",
+                 "Không có cơ chế Variable Gate và Temporal Attention để định lượng đóng góp biến/bước thời gian"],
+        "impl": "Global LSTM trên chuỗi sai phân nội sinh ΔY (StandardScaler chỉ fit trên Sub-train), tối ưu bằng Gaussian NLL, dự báo 1 bước từ kỳ vọng mu_t cộng Y_{t-1}.",
     },
     "DeepVARX": {
         "title": "DeepVARX (Mô hình đề xuất)", "family": "deep",
-        "latex": [r"Y_t = f_\theta\!\left(Y_{t-1:t-p},\, X_{t-1:t-p}\right) + \epsilon_t",
+        "latex": [r"Y_t = Y_{t-1} + \Delta_\theta\!\left(Y_{t-1:t-p},\, X_{t-1:t-p}\right)",
                   r"\alpha_{t,v}=\mathrm{softmax}_v\!\left(W_a x_t + b_a\right),\qquad c=\sum_{\tau}\beta_\tau h_\tau"],
-        "use": "Tích hợp đa biến động (Y và X) qua LSTM sâu, kết hợp Cơ chế Chú ý (Variable + Temporal Attention) "
-               "để có trọng số thay đổi theo thời gian.",
-        "pros": ["Xử lý dữ liệu thô phức tạp, bắt được phi tuyến",
-                 "Attention giúp giải thích biến nào được “chú ý” khi nào (giảm tính hộp đen)"],
-        "cons": ["Cần nhiều dữ liệu và siêu tham số", "Trọng số Attention là gợi ý diễn giải, không phải bằng chứng nhân quả"],
-        "impl": "Nhận đồng thời toàn bộ biến Y + X. α: gate theo biến (mỗi bước thời gian); β: attention theo thời gian trên trạng thái ẩn LSTM.",
+        "use": "Kiến trúc học sâu đa biến có ngoại sinh (Y và X) hướng dự báo điểm: kết hợp khung tự hồi quy đa biến toàn cục (tương đồng nhánh kỳ vọng Vec-LSTM của Salinas et al., 2019) "
+               "với cơ chế Chú ý hai cấp Variable Gate + Temporal Attention (tham chiếu DA-RNN, Qin et al., IJCAI 2017) và Residual Learning.",
+        "pros": ["Xử lý chuỗi giá phi dừng mạnh nhờ Residual Learning Y_{t-1} + Δ",
+                 "Variable Gate (α) và Temporal Attention (β) điều chỉnh trọng số đầu vào theo thời gian"],
+        "cons": ["Là kiến trúc tổng hợp (không phải một paper đơn lẻ), cần thí nghiệm đối chứng (Tầng 2) để tách đóng góp kiến trúc và biến X"],
+        "impl": "LSTM đa biến nhận đồng thời (Y, X) qua cửa sổ trượt; Variable Gate (α), Temporal Attention (β) và Residual Head xuất dự báo điểm VNĐ/kg.",
     },
 }
 

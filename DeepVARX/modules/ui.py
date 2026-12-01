@@ -8,14 +8,14 @@ import streamlit as st
 CSS_PATH = Path(__file__).resolve().parents[1] / "assets" / "style.css"
 
 STEPS = [
-    ("df_clean_panel", "Trang 1 · Dữ liệu sạch (toàn panel)"),
-    ("d", "Trang 2 · Bậc d & kiểm định tuyến tính"),
-    ("evidence_nl", "Trang 3 · Bằng chứng phi tuyến (XGBoost)"),
-    ("packages", "Trang 4 · Gói dữ liệu A/B/C"),
+    ("df_clean_panel", "Trang 1 · Dữ liệu sạch"),
+    ("d", "Trang 2 · Kiểm định tuyến tính"),
+    ("evidence_nl", "Trang 3 · Kiểm định phi tuyến (BDS & XGBoost)"),
+    ("packages", "Trang 4 · Tổng hợp & Chuẩn bị dữ liệu"),
     ("results", "Trang 5 · Mô hình đã huấn luyện"),
 ]
-_EV = ["evidence_lin", "evidence_nl", "base_set", "ext_set", "ext_sources", "packages", "pkg_meta", "export_paths",
-       "results", "base_model", "johansen_rank"]
+_EV = ["evidence_lin", "evidence_endog", "johansen_endog_rank", "evidence_nl", "base_set", "ext_set", "ext_sources",
+       "packages", "pkg_meta", "export_paths", "results", "base_model", "johansen_rank"]
 DOWNSTREAM = {
     "raw": ["df_clean_panel", "df_clean", "x_cols", "train_n", "train_end", "proxy_province", "removal_log", "d",
             "vecm_hint", "endog_cols", "chosen_endog", "exog_cols", "chosen_x_features"] + _EV,
@@ -30,7 +30,10 @@ def reset_downstream(step: str) -> None:
 
 
 def setup_page(title: str, icon: str = "") -> None:
-    st.set_page_config(page_title=f"DeepVARX · {title}", page_icon=icon if icon else None, layout="wide")
+    try:
+        st.set_page_config(page_title=f"DeepVARX · {title}", page_icon=icon if icon else None, layout="wide")
+    except Exception:
+        pass
     if CSS_PATH.exists():
         st.markdown(f"<style>{CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
     sidebar_status()
@@ -57,9 +60,7 @@ def sidebar_status() -> None:
                 if st.session_state.get("proxy_province"):
                     st.caption(f"Tỉnh đại diện: **{st.session_state['proxy_province']}**")
             if st.session_state.get("base_set") is not None:
-                st.caption(f"Tập Cơ Sở: {len(st.session_state['base_set'])} biến")
-            if st.session_state.get("ext_set") is not None:
-                st.caption(f"Tập Mở Rộng: {len(st.session_state['ext_set'])} biến")
+                st.caption(f"Biến ngoại sinh (X): {len(st.session_state['base_set'])} biến")
 
 
 def require(keys: list[str], hint: str) -> None:

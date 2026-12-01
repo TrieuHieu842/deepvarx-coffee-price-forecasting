@@ -23,7 +23,7 @@ from modules.data_utils import (DATA_PROC, DATA_RAW, ROOT, gap_report, interpola
 ENTITY_HINTS = ["province", "provinces", "tinh", "tỉnh", "region", "vung", "vùng", "dia_phuong", "địa phương", "city",
                 "market", "thị trường"]
 DATE_HINTS = ["date", "ngay", "ngày", "datetime", "timestamp", "time", "month", "thang", "tháng"]
-DEFAULT_NAMES = ["data_daily_panel_clean_v2.csv", "data_daily_clean_v2.csv", "coffee_price_cleaned.csv", "coffee-data.xlsx"]
+DEFAULT_NAMES = ["data_daily_clean_v3.csv", "data_daily_panel_clean_v2.csv", "data_daily_clean_v2.csv", "coffee_price_cleaned.csv", "coffee-data.xlsx"]
 
 VN_PROVINCES: dict[str, str] = {
     "dak_lak": "Đắk Lắk", "daklak": "Đắk Lắk",
@@ -60,7 +60,15 @@ VN_PROVINCES: dict[str, str] = {
 }
 _VN_SLUGS_SORTED = sorted(VN_PROVINCES, key=len, reverse=True)
 _FOREIGN_KEYWORDS = {"london", "arabica", "brent", "dxy", "usd", "brl", "world", "brazil", "global", "diesel"}
-_PRICE_TOKENS = {"price", "gia", "vnd", "coffee"}
+_PRICE_TOKENS = {"price", "vnd", "coffee"}
+_META_FLAG_EXACT = {
+    "is_imputed", "is_benchmark", "is_trading_day",
+    "is_forward_filled", "is_usda_projected", "exog_stale_days",
+}
+_META_FLAG_PREFIXES = (
+    "is_imputed_", "is_linear_interp_", "imputation_method_", "n_provinces_",
+)
+_META_FLAG_SUFFIXES = ("_roll_flag", "_unrecovered")
 
 
 def _slugify_vn(text: str) -> str:
@@ -68,6 +76,26 @@ def _slugify_vn(text: str) -> str:
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return re.sub(r"[^a-zA-Z0-9]+", "_", s.lower()).strip("_")
+
+
+def is_meta_or_flag_col(col: str) -> bool:
+    """Nhận diện các cột cờ chất lượng / metadata để tách khỏi cả biến nội sinh Y lẫn ngoại sinh X."""
+    s = _slugify_vn(col)
+    if not s:
+        return False
+    return (
+        s in _META_FLAG_EXACT
+        or s.startswith(_META_FLAG_PREFIXES)
+        or s.endswith(_META_FLAG_SUFFIXES)
+    )
+
+
+def _has_price_word(slug: str) -> bool:
+    """Kiểm tra từ khoá giá (tránh bắt nhầm 'gia' trong địa danh 'gia_lai')."""
+    tokens = set(slug.split("_"))
+    if tokens & _PRICE_TOKENS:
+        return True
+    return bool(re.search(r"(?:^|_)gia(?!_lai)(?:_|$)", slug))
 
 
 def _match_vn_province(slug: str) -> str | None:
@@ -79,9 +107,9 @@ def _match_vn_province(slug: str) -> str | None:
 
 
 def is_vn_province_price_col(col: str) -> tuple[bool, str | None]:
-    """Nhận diện cột giá thu mua cà phê của từng tỉnh ở Việt Nam (không nhầm giá sàn/ngoại sinh)."""
+    """Nhận diện cột giá thu mua cà phê của từng tỉnh ở Việt Nam (không nhầm giá sàn/ngoại sinh/cờ)."""
     s = _slugify_vn(col)
-    if not s:
+    if not s or is_meta_or_flag_col(col):
         return False, None
     if s.startswith(("ret_", "d_", "diff_", "pct_", "ecm_", "log_")) or "return" in s or re.search(r"_lag\d+$", s):
         return False, None
@@ -91,7 +119,7 @@ def is_vn_province_price_col(col: str) -> tuple[bool, str | None]:
     p_slug = _match_vn_province(s)
     if p_slug is None:
         return False, None
-    has_price_hint = bool(tokens & _PRICE_TOKENS) or "ca_phe" in s or s == p_slug
+    has_price_hint = _has_price_word(s) or "ca_phe" in s or s == p_slug
     if not has_price_hint:
         return False, None
     return True, VN_PROVINCES[p_slug]
@@ -110,6 +138,14 @@ def is_endog_derived_col(col: str, endog_cols: list[str]) -> bool:
             return True
     endog_slugs = {_slugify_vn(c) for c in endog_cols}
     return any(s.startswith(f"{es}_lag") for es in endog_slugs)
+
+
+def is_prelagged_or_ecm_col(col: str) -> bool:
+    """Nhận diện cột trễ tạo sẵn (*_lag1, *_lag2, *_lag3...) hoặc cột ECM tính trước (ecm_*)."""
+    s = _slugify_vn(col)
+    if not s:
+        return False
+    return s.startswith("ecm_") or bool(re.search(r"_lag\d+$", s))
 
 
 def province_display_labels(endog_cols: list[str]) -> dict[str, str]:
@@ -180,32 +216,34 @@ def detect_columns(df: pd.DataFrame) -> dict:
                     break
     entity = [low[h] for h in ENTITY_HINTS if h in low][:1]
     nums = numeric_columns(df, exclude=[date] + entity if date else entity)
+    meta_flags = [c for c in nums if is_meta_or_flag_col(c)]
+    model_nums = [c for c in nums if not is_meta_or_flag_col(c)]
 
     if entity:
         target = None
-        for c in nums:
+        for c in model_nums:
             if "coffee_price" in str(c).lower():
                 target = c
                 break
         if target is None:
-            target = next((c for c in nums if any(k in str(c).lower() for k in ("price", "gia", "giá"))), None)
+            target = next((c for c in model_nums if _has_price_word(_slugify_vn(c))), None)
         endog = [target] if target else []
         return {
             "mode": "panel", "date": date, "entity": entity, "endog": endog, "target": target,
-            "derived_endog": [], "confident": bool(date and entity and target),
+            "derived_endog": [], "meta_flags": meta_flags, "confident": bool(date and entity and target),
         }
 
     # Không có cột thực thể → kiểm tra dạng bảng rộng (các cột giá tỉnh Việt Nam là nội sinh)
-    vn_prices = [c for c in nums if is_vn_province_price_col(c)[0]]
-    derived = [c for c in nums if c not in vn_prices and is_endog_derived_col(c, vn_prices)] if vn_prices else []
+    vn_prices = [c for c in model_nums if is_vn_province_price_col(c)[0]]
+    derived = [c for c in model_nums if c not in vn_prices and is_endog_derived_col(c, vn_prices)] if vn_prices else []
     target = None
     if vn_prices:
         target = next((c for c in vn_prices if "dak_lak" in _slugify_vn(c)), vn_prices[0])
     else:
-        target = next((c for c in nums if any(k in str(c).lower() for k in ("price", "gia", "giá"))), None)
+        target = next((c for c in model_nums if _has_price_word(_slugify_vn(c))), None)
     return {
         "mode": "wide", "date": date, "entity": [], "endog": vn_prices, "target": target,
-        "derived_endog": derived, "confident": bool(date and len(vn_prices) >= 1),
+        "derived_endog": derived, "meta_flags": meta_flags, "confident": bool(date and len(vn_prices) >= 1),
     }
 
 
@@ -333,7 +371,9 @@ def variable_scope(df: pd.DataFrame, date_col: str, num_cols: list[str]) -> pd.S
 def build_passport(master: pd.DataFrame, meta: dict, info: dict, date_col: str, entity_cols: list[str],
                    entity_col: str, target: str) -> dict:
     excl = [date_col, entity_col] + list(entity_cols)
-    num_cols = numeric_columns(master, exclude=excl)
+    all_nums = numeric_columns(master, exclude=excl)
+    meta_flags = [c for c in all_nums if is_meta_or_flag_col(c)]
+    num_cols = [c for c in all_nums if not is_meta_or_flag_col(c)]
     rep = entity_report(master, date_col, entity_col)
     scope = variable_scope(master, date_col, num_cols)
     cols = pd.DataFrame({"Kiểu": master[num_cols].dtypes.astype(str),
@@ -342,7 +382,7 @@ def build_passport(master: pd.DataFrame, meta: dict, info: dict, date_col: str, 
     rows_per = rep.set_index("Thực thể")["Số dòng"].to_dict()
     return {
         **meta, **info, "mode": "panel", "date_col": date_col, "entity_cols": list(entity_cols), "entity_col": entity_col,
-        "target": target, "num_cols": num_cols, "rows": len(master), "cols": master.shape[1],
+        "target": target, "num_cols": num_cols, "meta_flags": meta_flags, "rows": len(master), "cols": master.shape[1],
         "n_entities": len(rows_per), "min_date": master[date_col].min(), "max_date": master[date_col].max(),
         "freq": infer_freq(master[date_col]), "rows_per_entity": rows_per,
         "rows_per_entity_mean": float(np.mean(list(rows_per.values()))),
@@ -373,7 +413,9 @@ def wide_endog_report(master: pd.DataFrame, date_col: str, endog_cols: list[str]
 def build_wide_passport(master: pd.DataFrame, meta: dict, info: dict, date_col: str, endog_cols: list[str],
                         target: str, derived_endog: list[str], endog_labels: dict[str, str]) -> dict:
     num_cols = numeric_columns(master, exclude=[date_col])
-    exog_cols = [c for c in num_cols if c not in endog_cols and c not in derived_endog]
+    meta_flags = [c for c in num_cols if is_meta_or_flag_col(c) and c not in endog_cols]
+    meta_set = set(meta_flags)
+    exog_cols = [c for c in num_cols if c not in endog_cols and c not in derived_endog and c not in meta_set]
     endog_set = set(endog_cols)
     derived_set = set(derived_endog)
     roles = []
@@ -384,6 +426,8 @@ def build_wide_passport(master: pd.DataFrame, meta: dict, info: dict, date_col: 
             roles.append("Nội sinh (Y tỉnh VN)")
         elif c in derived_set:
             roles.append("Lợi suất nội sinh (tách khỏi X)")
+        elif c in meta_set:
+            roles.append("Cờ chất lượng / Metadata (tách khỏi Y & X)")
         else:
             roles.append("Ngoại sinh (X)")
     cols_tbl = pd.DataFrame({
@@ -396,7 +440,7 @@ def build_wide_passport(master: pd.DataFrame, meta: dict, info: dict, date_col: 
     return {
         **meta, **info, "mode": "wide", "date_col": date_col, "entity_cols": [], "entity_col": None,
         "target": target, "endog_cols": list(endog_cols), "endog_labels": dict(endog_labels),
-        "exog_cols": exog_cols, "derived_endog": list(derived_endog), "num_cols": num_cols,
+        "exog_cols": exog_cols, "derived_endog": list(derived_endog), "meta_flags": meta_flags, "num_cols": num_cols,
         "rows": len(master), "cols": master.shape[1], "n_entities": len(endog_cols),
         "min_date": master[date_col].min(), "max_date": master[date_col].max(),
         "freq": infer_freq(master[date_col]), "rows_per_entity": {endog_labels.get(c, c): len(master) for c in endog_cols},

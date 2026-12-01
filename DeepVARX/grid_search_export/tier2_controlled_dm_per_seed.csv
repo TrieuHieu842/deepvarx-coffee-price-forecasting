@@ -1,0 +1,121 @@
+﻿seed,pair,purpose,province,loss,hln_stat,p_value,better,sig_05
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mse,3.4696,0.000542,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mae,2.3758,0.017682,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mse,4.401,1.2e-05,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mae,5.218,0.0,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mse,4.7686,2e-06,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mae,6.3909,0.0,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mse,3.9456,8.5e-05,DeepVARX,True
+42,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mae,3.8357,0.000132,DeepVARX,True
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mse,0.4021,0.687685,DeepVARX,False
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mae,-5.8522,0.0,LSTM,True
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mse,2.7063,0.006911,DeepVARX,True
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mae,0.2232,0.823422,DeepVARX,False
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mse,3.1523,0.001664,DeepVARX,True
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mae,1.1641,0.244624,DeepVARX,False
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mse,3.7377,0.000195,DeepVARX,True
+42,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mae,3.4148,0.000662,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mse,3.151,0.001672,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mae,1.7815,0.075108,DeepVARX,False
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mse,4.0505,5.5e-05,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mae,4.6976,3e-06,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mse,4.6075,5e-06,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mae,6.277,0.0,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mse,4.0976,4.5e-05,DeepVARX,True
+42,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mae,4.1173,4.1e-05,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mse,11.778,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mae,17.8326,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mse,10.1071,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mae,17.2738,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mse,9.7183,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mae,16.8004,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mse,9.4807,0.0,DeepVARX,True
+123,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mae,17.1502,0.0,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mse,4.0903,4.6e-05,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mae,5.9457,0.0,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mse,3.4524,0.000577,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mae,4.2508,2.3e-05,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mse,3.7056,0.000222,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mae,4.67,3e-06,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mse,2.5539,0.010789,DeepVARX,True
+123,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mae,0.1153,0.908207,DeepVARX,False
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mse,5.4698,0.0,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mae,9.5168,0.0,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mse,4.79,2e-06,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mae,7.7895,0.0,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mse,4.9982,1e-06,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mae,8.3206,0.0,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mse,3.5068,0.000472,DeepVARX,True
+123,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mae,2.4394,0.014873,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mse,5.7558,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mae,9.7973,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mse,7.5961,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mae,11.7343,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mse,10.8932,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mae,17.4322,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mse,11.0296,0.0,DeepVARX,True
+456,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mae,19.6503,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mse,5.9319,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mae,7.8586,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mse,5.2088,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mae,5.9346,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mse,5.6341,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mae,6.8982,0.0,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mse,4.9925,1e-06,DeepVARX,True
+456,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mae,6.7152,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mse,5.9349,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mae,9.3784,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mse,5.0386,1e-06,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mae,6.9157,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mse,5.4332,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mae,7.9172,0.0,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mse,3.9593,8e-05,DeepVARX,True
+456,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mae,2.8414,0.004576,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mse,7.0845,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mae,13.2197,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mse,6.1792,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mae,13.4409,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mse,5.4528,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mae,11.1196,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mse,8.5388,0.0,DeepVARX,True
+789,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mae,16.6126,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mse,7.6581,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mae,12.0858,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mse,6.8633,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mae,10.625,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mse,7.2325,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mae,11.1774,0.0,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mse,3.383,0.000743,DeepVARX,True
+789,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mae,2.9352,0.003404,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mse,4.9245,1e-06,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mae,8.1776,0.0,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mse,4.6071,5e-06,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mae,7.8548,0.0,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mse,4.9591,1e-06,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mae,8.8012,0.0,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mse,3.2991,0.001001,DeepVARX,True
+789,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mae,3.2518,0.001182,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mse,11.4108,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Gia Lai,mae,17.6995,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mse,10.9155,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Lâm Đồng,mae,17.694,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mse,9.6267,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Lắk,mae,15.8725,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mse,11.3856,0.0,DeepVARX,True
+2024,DeepVARX-NoExog vs DeepVARX,Đóng góp biến ngoại sinh X (cùng kiến trúc DeepVARX),Đắk Nông,mae,20.5884,0.0,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mse,4.4143,1.1e-05,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Gia Lai,mae,4.7177,3e-06,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mse,3.8429,0.000129,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Lâm Đồng,mae,3.7492,0.000187,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mse,3.7884,0.00016,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Lắk,mae,4.3842,1.3e-05,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mse,2.0385,0.041741,DeepVARX,True
+2024,LSTM vs DeepVARX,"Khác biệt hiệu suất giữa LSTM và DeepVARX (cùng Y+X, MSE)",Đắk Nông,mae,2.5322,0.011476,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mse,5.8109,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Gia Lai,mae,10.725,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mse,5.4362,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Lâm Đồng,mae,9.9015,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mse,5.4594,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Lắk,mae,10.6018,0.0,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mse,3.9084,9.9e-05,DeepVARX,True
+2024,DeepVAR vs DeepVARX,"Đối chứng nền DeepVAR (Salinas/Rangapuram, chỉ Y) vs DeepVARX (Y+X)",Đắk Nông,mae,4.5274,7e-06,DeepVARX,True

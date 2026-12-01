@@ -199,6 +199,42 @@ def difference(df: pd.DataFrame, d: int) -> pd.DataFrame:
     return out.iloc[int(d):]
 
 
+def compute_d_map(train_df: pd.DataFrame, cols: list[str] | None = None, max_d: int = 1, alpha: float = 0.05) -> dict[str, int]:
+    """Xác định bậc tích hợp I(d) trên tập TRAIN cho từng cột (không sai phân chuỗi đã dừng I(0))."""
+    cols = list(cols) if cols is not None else list(train_df.columns)
+    if int(max_d) <= 0:
+        return {c: 0 for c in cols}
+    try:
+        from modules.stat_tests import integration_order
+    except ImportError:
+        return {c: int(max_d) for c in cols}
+    out = {}
+    for c in cols:
+        if c not in train_df.columns:
+            out[c] = 0
+            continue
+        try:
+            di = int(integration_order(train_df[c], max_d=int(max_d), alpha=alpha))
+            out[c] = max(0, min(int(max_d), di))
+        except Exception:
+            out[c] = int(max_d)
+    return out
+
+
+def selective_difference(df: pd.DataFrame, d_map: dict[str, int] | None, default_d: int = 1) -> tuple[pd.DataFrame, int]:
+    """Chỉ lấy sai phân cho các biến có bậc d_i > 0; giữ nguyên các biến đã dừng I(0) để tránh over-differencing."""
+    if not d_map:
+        d_eff = int(default_d)
+        return difference(df, d_eff), d_eff
+    max_d = max([int(d_map.get(c, default_d)) for c in df.columns] + [0])
+    out = df.copy()
+    for c in df.columns:
+        dc = int(d_map.get(c, default_d))
+        for _ in range(dc):
+            out[c] = out[c].diff()
+    return out.iloc[max_d:], max_d
+
+
 def reconstruct_level(level: np.ndarray, t_idx: np.ndarray, d: int, pred_d: np.ndarray) -> np.ndarray:
     """Dự báo 1 bước ở không gian sai phân -> mức giá gốc (dùng giá thực tại t-1, t-2)."""
     t_idx = np.asarray(t_idx)

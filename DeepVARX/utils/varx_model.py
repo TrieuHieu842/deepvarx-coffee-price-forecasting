@@ -256,13 +256,19 @@ class VARXModel:
         self.r2_: Dict[str, float] = {}
         self.mse_: Dict[str, float] = {}
 
-    def _build_features(self, Y: np.ndarray, X: Optional[np.ndarray]) -> Tuple[np.ndarray, np.ndarray, int]:
+    def _build_features(
+        self, Y: np.ndarray, X: Optional[np.ndarray], D: Optional[np.ndarray] = None
+    ) -> Tuple[np.ndarray, np.ndarray, int]:
         T = len(Y)
-        has_x = X is not None and X.shape[1] > 0
+        has_x = X is not None and X.shape[1] > 0 and self.q > 0
+        has_d = D is not None and D.shape[1] > 0
         max_lag = max(self.p, self.q) if has_x else self.p
         parts = [Y[max_lag - k : T - k] for k in range(1, self.p + 1)]
         if has_x:
             parts.extend([X[max_lag - k : T - k] for k in range(1, self.q + 1)])
+        if has_d:
+            # D[t] đã được căn chỉnh sẵn tại t-1 (vd: ECT_{t-1} để dự báo ΔY_t)
+            parts.append(D[max_lag:])
         Z = np.hstack(parts)
         target = Y[max_lag:]
         return Z, target, max_lag
@@ -271,6 +277,8 @@ class VARXModel:
         self,
         Y_train: Union[pd.DataFrame, pd.Series, np.ndarray],
         X_train: Optional[Union[pd.DataFrame, pd.Series, np.ndarray]] = None,
+        D_train: Optional[Union[pd.DataFrame, pd.Series, np.ndarray]] = None,
+        direct_names: Optional[List[str]] = None,
     ) -> "VARXModel":
         if isinstance(Y_train, pd.Series):
             df_y = Y_train.to_frame()
@@ -304,7 +312,24 @@ class VARXModel:
             self.exog_columns = []
             X = None
 
-        Z_tr, y_tr, self.max_lag = self._build_features(Y, X)
+        if D_train is not None:
+            if isinstance(D_train, pd.Series):
+                df_d = D_train.to_frame()
+                self.direct_columns = list(df_d.columns)
+                D = df_d.values.astype(np.float64)
+            elif isinstance(D_train, pd.DataFrame):
+                self.direct_columns = list(D_train.columns)
+                D = D_train.values.astype(np.float64)
+            else:
+                D = np.asarray(D_train, dtype=np.float64)
+                if D.ndim == 1:
+                    D = D.reshape(-1, 1)
+                self.direct_columns = list(direct_names) if direct_names else [f"D{i+1}" for i in range(D.shape[1])]
+        else:
+            self.direct_columns = []
+            D = None
+
+        Z_tr, y_tr, self.max_lag = self._build_features(Y, X, D)
 
         feat_names = []
         if self.fit_intercept:
@@ -312,10 +337,12 @@ class VARXModel:
         for lag in range(1, self.p + 1):
             for col in self.endog_columns:
                 feat_names.append(f"{col}_lag{lag}")
-        if X is not None and X.shape[1] > 0:
+        if X is not None and X.shape[1] > 0 and self.q > 0:
             for lag in range(1, self.q + 1):
                 for col in self.exog_columns:
                     feat_names.append(f"{col}_lag{lag}")
+        if D is not None and D.shape[1] > 0:
+            feat_names.extend(self.direct_columns)
         self.feature_names = feat_names
 
         if self.penalty in ("ridge", "l2"):
@@ -421,6 +448,7 @@ class VARXModel:
         test_exog: Optional[Union[pd.DataFrame, pd.Series, np.ndarray]],
         history_endog: Union[pd.DataFrame, pd.Series, np.ndarray],
         history_exog: Optional[Union[pd.DataFrame, pd.Series, np.ndarray]],
+        test_D: Optional[Union[pd.DataFrame, pd.Series, np.ndarray]] = None,
     ) -> pd.DataFrame:
         """Dự báo rolling 1 bước vector hóa (tối ưu hóa ma trận) tương thích API hệ thống."""
         if not self.is_fitted:
@@ -451,7 +479,7 @@ class VARXModel:
 
         parts = [y_all[n_hist - k : n_hist + n_test - k, :] for k in range(1, self.p + 1)]
 
-        if test_exog is not None and history_exog is not None and len(self.exog_columns) > 0:
+        if test_exog is not None and history_exog is not None and len(self.exog_columns) > 0 and self.q > 0:
             if isinstance(test_exog, (pd.Series, pd.DataFrame)):
                 te_x = test_exog.values.astype(np.float64)
             else:
@@ -468,6 +496,12 @@ class VARXModel:
 
             x_all = np.vstack([hist_x, te_x])
             parts.extend([x_all[n_hist - k : n_hist + n_test - k, :] for k in range(1, self.q + 1)])
+
+        if test_D is not None and getattr(self, "direct_columns", []):
+            d_arr = test_D.values.astype(np.float64) if isinstance(test_D, (pd.Series, pd.DataFrame)) else np.asarray(test_D, dtype=np.float64)
+            if d_arr.ndim == 1:
+                d_arr = d_arr.reshape(-1, 1)
+            parts.append(d_arr)
 
         Z_test = np.hstack(parts)
         preds = self._predict(Z_test)
