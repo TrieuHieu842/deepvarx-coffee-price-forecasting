@@ -50,7 +50,7 @@ from modules.panel_data import (
     wide_interpolate,
     wide_zero_diff,
 )
-from modules.stat_tests import ccf_prewhitened, granger_hc1, johansen_beta, johansen_rank, summarize_ccf, summarize_granger
+from modules.stat_tests import granger_causality, summarize_granger_ols
 
 
 def prepare_validated_packages():
@@ -115,19 +115,17 @@ def prepare_validated_packages():
 
     selected_x = []
     for c in avail_x:
-        gc = sum(summarize_granger(granger_hc1(dtr[y].to_numpy(), dtr[c].to_numpy(), 10), 0.05)["p_raw"] < 0.05 for y in endogs)
-        cc = sum(summarize_ccf(ccf_prewhitened(dtr[c].to_numpy(), dtr[y].to_numpy(), 20, 0.05, 10)[0])["pass"] for y in endogs)
+        gc = sum(summarize_granger_ols(granger_causality(dtr[y].to_numpy(), dtr[c].to_numpy(), 10), 0.05)["pass"] for y in endogs)
         xgb_ok = (xgb_info["r2_val"] >= 0.10) and (share_map.get(c, 0.0) >= unif_pct)
-        if (gc >= min_maj) or (cc >= min_maj) or xgb_ok:
+        if (gc >= min_maj) or xgb_ok:
             selected_x.append(c)
 
-    r_endog = int(johansen_rank(tr_df[endogs].to_numpy(), 0, 2)["rank_trace"])
-    base_model = "VECM" if r_endog > 0 else "VAR"
+    base_model = "VAR"
     pk, meta = build_packages(
         clean, date_col, None, endogs[0], selected_x, selected_x, d, train_end,
         base_model, write=True, endog_cols=endogs, mode="wide", endog_labels=labels
     )
-    return pk, meta, r_endog, xgb_info["r2_val"]
+    return pk, meta, 0, xgb_info["r2_val"]
 
 
 def build_val_bundle(pk: dict, meta: dict, seq_len: int) -> dict:
@@ -249,10 +247,10 @@ def eval_deepvar_val(meta: dict, hp: dict, seq_len: int, seed: int = 42) -> dict
 
 def main():
     print("1. Đóng gói dữ liệu chuẩn từ Trang 1–4...", flush=True)
-    pk, meta, r_endog, r2_xgb = prepare_validated_packages()
+    pk, meta, _, r2_xgb = prepare_validated_packages()
     print(f"   Y ({len(meta['endog_cols'])}): {meta['endog_cols']}", flush=True)
     print(f"   X ({len(meta['exog_cols'])}): {meta['exog_cols']}", flush=True)
-    print(f"   base_model={meta['base_model']}, Johansen r={r_endog}, XGB R2_val={r2_xgb:.4f}", flush=True)
+    print(f"   base_model={meta['base_model']}, XGB R2_val={r2_xgb:.4f}", flush=True)
 
     print("\n2. Chọn (p, q) cho VAR & VARX theo BIC (Schwarz, 1978)...", flush=True)
     pkg_a = pk["A"].sort_values(meta["date_col"])
@@ -268,20 +266,10 @@ def main():
     rows_end = int((pkg_a["split"].to_numpy()[off:] == "train").sum())
     ne = len(meta["endog_cols"])
 
-    ect_lag1 = None
-    ect_r = int(r_endog) if meta["A_mode"] == "levels" else 0
-    if ect_r > 0 and ne >= 2:
-        y_lvl_s = meta["y_levels"].sort_values(meta["date_col"])
-        lvl_m = y_lvl_s[meta["endog_cols"]].to_numpy(float)
-        d2i = {pd.Timestamp(dt): idx for idx, dt in enumerate(y_lvl_s[meta["date_col"]])}
-        eff_gi = np.array([d2i[pd.Timestamp(dt)] for dt in pkg_a[meta["date_col"]].to_numpy()[off:]], dtype=int)
-        beta_j = johansen_beta(lvl_m[:int(eff_gi[rows_end - 1]) + 1], ect_r, 2)
-        ect_lag1 = lvl_m[np.maximum(eff_gi - 1, 0)] @ beta_j
-
-    g_var, (p_var, q_var) = select_order(dd[:, :ne], None, rows_end, 10, 0, "BIC", direct_exog=ect_lag1)
-    g_varx, (p_varx, q_varx) = select_order(dd[:, :ne], dd[:, ne:], rows_end, 10, 5, "BIC", direct_exog=ect_lag1)
-    print(f"   VAR  BIC best: p={p_var}, q={q_var}, ect={ect_r}, BIC={g_var.iloc[0]['BIC']:.2f}", flush=True)
-    print(f"   VARX BIC best: p={p_varx}, q={q_varx}, ect={ect_r}, BIC={g_varx.iloc[0]['BIC']:.2f}", flush=True)
+    g_var, (p_var, q_var) = select_order(dd[:, :ne], None, rows_end, 10, 0, "BIC")
+    g_varx, (p_varx, q_varx) = select_order(dd[:, :ne], dd[:, ne:], rows_end, 10, 5, "BIC")
+    print(f"   VAR  BIC best: p={p_var}, q={q_var}, BIC={g_var.iloc[0]['BIC']:.2f}", flush=True)
+    print(f"   VARX BIC best: p={p_varx}, q={q_varx}, BIC={g_varx.iloc[0]['BIC']:.2f}", flush=True)
 
     print("\n3. Tìm seq_len* tối ưu trên Validation bằng LSTM (Hướng 1)...", flush=True)
     seq_rows = []
@@ -368,12 +356,12 @@ def main():
         "seq_len_search": seq_rows,
         "models": {
             "VAR": {
-                "p": int(p_var), "q": 0, "shrinkage": 1.0, "alpha": None, "ect": ect_r, "per_prov": False,
+                "p": int(p_var), "q": 0, "shrinkage": 1.0, "alpha": None, "ect": 0, "per_prov": False,
                 "criterion": f"BIC = {g_var.iloc[0]['BIC']:.1f}",
             },
             "VARX": {
                 "p": int(p_varx), "q": int(q_varx), "shrinkage": 1.0, "alpha": None,
-                "ect": ect_r, "per_prov": False,
+                "ect": 0, "per_prov": False,
                 "criterion": f"BIC = {g_varx.iloc[0]['BIC']:.1f}",
             },
         },

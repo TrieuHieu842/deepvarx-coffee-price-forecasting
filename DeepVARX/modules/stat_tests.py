@@ -1,6 +1,10 @@
-"""Các kiểm định thống kê dùng cho Luồng 1 (tuyến tính) và Luồng 2 (phi tuyến).
-Phần dùng numpy/scipy thuần: CCF, Granger-HC1, Ljung-Box, Variance Ratio.
-Phần cần statsmodels (import trễ): ADF, KPSS, Johansen, BDS."""
+"""Các kiểm định thống kê cho hệ thống DeepVARX:
+- Kiểm định tính dừng tích hợp: ADF, KPSS
+- Phân tích tương quan: Pearson, Spearman
+- Kiểm định nhân quả Granger chuẩn (OLS F-test)
+- Kiểm định tự tương quan phần dư: Ljung–Box
+- Kiểm định so sánh độ chính xác dự báo: Diebold–Mariano cơ bản theo từng tỉnh
+"""
 from __future__ import annotations
 
 import warnings
@@ -10,119 +14,69 @@ import pandas as pd
 from scipy import stats
 
 
-# ----------------------------------------------------------------------------- AR & tiền trắng hoá
-def fit_ar(x: np.ndarray, max_p: int = 10) -> tuple[np.ndarray, int]:
-    """Khớp AR(p) bằng OLS, chọn p theo AIC trên mẫu chung. Trả về (phi, p)."""
+# ----------------------------------------------------------------------------- Tương quan Pearson & Spearman
+def corr_pearson_spearman(x: np.ndarray, y: np.ndarray, lag: int = 1) -> dict:
+    """Tính hệ số tương quan Pearson và Spearman giữa X_{t-lag} và Y_t (lag >= 0)."""
     x = np.asarray(x, float)
-    x = x - x.mean()
-    n = len(x)
-    max_p = int(min(max_p, max(1, n // 5)))
-    best = (np.inf, np.array([]), 0)
-    for p in range(0, max_p + 1):
-        y = x[max_p:]
-        if p == 0:
-            rss, phi = float(np.sum(y ** 2)), np.array([])
-        else:
-            X = np.column_stack([x[max_p - k:n - k] for k in range(1, p + 1)])
-            phi, *_ = np.linalg.lstsq(X, y, rcond=None)
-            rss = float(np.sum((y - X @ phi) ** 2))
-        aic = len(y) * np.log(rss / len(y) + 1e-300) + 2 * (p + 1)
-        if aic < best[0]:
-            best = (aic, phi, p)
-    return best[1], best[2]
+    y = np.asarray(y, float)
+    if lag > 0:
+        a, b = x[:-lag], y[lag:]
+    else:
+        a, b = x, y
+    mask = ~(np.isnan(a) | np.isnan(b))
+    a, b = a[mask], b[mask]
+    if len(a) < 10 or np.std(a) == 0 or np.std(b) == 0:
+        return {"pearson_r": np.nan, "pearson_p": np.nan, "spearman_r": np.nan, "spearman_p": np.nan}
+    pr, pp = stats.pearsonr(a, b)
+    sr, sp = stats.spearmanr(a, b)
+    return {
+        "pearson_r": float(pr),
+        "pearson_p": float(pp),
+        "spearman_r": float(sr),
+        "spearman_p": float(sp),
+    }
 
 
-def apply_ar_filter(x: np.ndarray, phi: np.ndarray) -> np.ndarray:
-    x = np.asarray(x, float) - np.mean(x)
-    p = len(phi)
-    if p == 0:
-        return x
-    n = len(x)
-    return x[p:] - sum(phi[k - 1] * x[p - k:n - k] for k in range(1, p + 1))
-
-
-def ar_residuals(x: np.ndarray, max_p: int = 10) -> tuple[np.ndarray, int]:
-    phi, p = fit_ar(x, max_p)
-    return apply_ar_filter(x, phi), p
-
-
-# ----------------------------------------------------------------------------- CCF tiền trắng hoá
-def ccf_prewhitened(x: np.ndarray, y: np.ndarray, max_lag: int = 20, alpha: float = 0.05,
-                    ar_max: int = 10) -> tuple[pd.DataFrame, int]:
-    """CCF giữa X (đã tiền trắng hoá) và Y (lọc bằng CHÍNH bộ lọc AR của X).
-    lag k > 0: X_{t-k} dẫn trước Y_t. Ngưỡng hiệu chuẩn Bonferroni cho các lag k = 1..max_lag."""
-    x, y = np.asarray(x, float), np.asarray(y, float)
-    phi, p = fit_ar(x, ar_max)
-    xw, yw = apply_ar_filter(x, phi), apply_ar_filter(y, phi)
-    n = len(xw)
-    rows = []
-    for k in range(-max_lag, max_lag + 1):
-        if k >= 0:
-            a, b = xw[:n - k] if k else xw, yw[k:]
-        else:
-            a, b = xw[-k:], yw[:n + k]
-        r = np.corrcoef(a, b)[0, 1] if len(a) > 3 and a.std() > 0 and b.std() > 0 else np.nan
-        rows.append((k, r))
-    out = pd.DataFrame(rows, columns=["lag", "ccf"])
-    m = max(1, max_lag)
-    out["threshold"] = stats.norm.ppf(1 - alpha / (2 * m)) / np.sqrt(n)
-    out["significant"] = out["ccf"].abs() > out["threshold"]
-    return out, p
-
-
-def summarize_ccf(tab: pd.DataFrame) -> dict:
-    lead = tab[tab["lag"] >= 1]
-    if lead.empty or lead["ccf"].isna().all():
-        return {"best_lag": np.nan, "ccf": np.nan, "threshold": np.nan, "n_sig": 0, "pass": False}
-    i = lead["ccf"].abs().idxmax()
-    sig = lead[lead["significant"]]
-    return {"best_lag": int(lead.loc[i, "lag"]), "ccf": float(lead.loc[i, "ccf"]),
-            "threshold": float(lead.loc[i, "threshold"]), "n_sig": int(len(sig)), "pass": bool(len(sig) > 0)}
-
-
-# ----------------------------------------------------------------------------- Granger (Wald, HC1, Bonferroni)
+# ----------------------------------------------------------------------------- Granger Causality chuẩn (OLS F-test)
 def _lag_mat(a: np.ndarray, p: int) -> np.ndarray:
     n = len(a)
     return np.column_stack([a[p - k:n - k] for k in range(1, p + 1)])
 
 
-def _hc1_wald(Y: np.ndarray, X: np.ndarray, test_idx: list[int]) -> tuple[float, float]:
-    n, k = X.shape
-    xtx_inv = np.linalg.pinv(X.T @ X)
-    beta = xtx_inv @ X.T @ Y
-    e = Y - X @ beta
-    xe = X * e[:, None]
-    cov = n / (n - k) * xtx_inv @ (xe.T @ xe) @ xtx_inv
-    b = beta[test_idx]
-    vb = cov[np.ix_(test_idx, test_idx)]
-    chi2 = float(b @ np.linalg.pinv(vb) @ b)
-    q = len(test_idx)
-    F = chi2 / q
-    return F, float(stats.f.sf(F, q, n - k))
-
-
-def granger_hc1(y: np.ndarray, x: np.ndarray, max_lag: int = 10) -> pd.DataFrame:
-    """H0: X không giúp dự báo Y. Wald F-test với sai số chuẩn HC1, p-value hiệu chỉnh Bonferroni theo số lag."""
+def granger_causality(y: np.ndarray, x: np.ndarray, max_lag: int = 10) -> pd.DataFrame:
+    """Kiểm định nhân quả Granger chuẩn (OLS F-test). H0: các trễ của X không cải thiện dự báo Y."""
     y, x = np.asarray(y, float), np.asarray(x, float)
     rows = []
     for p in range(1, max_lag + 1):
         Y = y[p:]
-        Xf = np.column_stack([np.ones(len(Y)), _lag_mat(y, p), _lag_mat(x, p)])
-        F, pv = _hc1_wald(Y, Xf, list(range(1 + p, 1 + 2 * p)))
-        rows.append((p, F, pv))
-    out = pd.DataFrame(rows, columns=["lag", "F", "p_raw"])
-    out["p_bonf"] = np.minimum(1.0, out["p_raw"] * max_lag)
-    return out
+        yl = _lag_mat(y, p)
+        xl = _lag_mat(x, p)
+        Xr = np.column_stack([np.ones(len(Y)), yl])
+        Xf = np.column_stack([Xr, xl])
+        br, *_ = np.linalg.lstsq(Xr, Y, rcond=None)
+        bf, *_ = np.linalg.lstsq(Xf, Y, rcond=None)
+        rss_r = float(np.sum((Y - Xr @ br) ** 2))
+        rss_f = float(np.sum((Y - Xf @ bf) ** 2))
+        df1 = p
+        df2 = max(1, len(Y) - Xf.shape[1])
+        denom = rss_f / df2
+        F = ((rss_r - rss_f) / df1) / denom if denom > 0 else 0.0
+        pv = float(stats.f.sf(max(0.0, F), df1, df2))
+        rows.append((p, float(F), pv))
+    return pd.DataFrame(rows, columns=["lag", "F", "p_value"])
 
 
-def summarize_granger(tab: pd.DataFrame, alpha: float = 0.05) -> dict:
-    i = tab["p_bonf"].idxmin()
-    return {"best_lag": int(tab.loc[i, "lag"]), "F": float(tab.loc[i, "F"]),
-            "p_raw": float(tab.loc[i, "p_raw"]), "p_bonf": float(tab.loc[i, "p_bonf"]),
-            "pass": bool(tab.loc[i, "p_bonf"] < alpha)}
+def summarize_granger_ols(tab: pd.DataFrame, alpha: float = 0.05) -> dict:
+    i = tab["p_value"].idxmin()
+    return {
+        "best_lag": int(tab.loc[i, "lag"]),
+        "F": float(tab.loc[i, "F"]),
+        "p_value": float(tab.loc[i, "p_value"]),
+        "pass": bool(tab.loc[i, "p_value"] < alpha),
+    }
 
 
-# ----------------------------------------------------------------------------- ADF / KPSS / Johansen / BDS (statsmodels)
+# ----------------------------------------------------------------------------- ADF / KPSS (statsmodels)
 def adf_kpss(s, alpha: float = 0.05) -> dict:
     from statsmodels.tsa.stattools import adfuller, kpss
 
@@ -171,53 +125,14 @@ def integration_order(s, max_d: int = 2, alpha: float = 0.05) -> int:
     return fallback if fallback is not None else max_d
 
 
-def johansen_rank(data: np.ndarray, det_order: int = 0, k_ar_diff: int = 2) -> dict:
-    """Johansen (Trace & Max-eig). Hạng r = số giả thuyết trace bị bác bỏ liên tiếp ở mức 95%."""
-    from statsmodels.tsa.vector_ar.vecm import coint_johansen
-
-    try:
-        data = np.asarray(data, float)
-        if len(data) < 20 or np.any(np.isclose(data.std(axis=0), 0.0, atol=1e-6)):
-            return {"rank_trace": 0, "rank_maxeig": 0, "trace": [0.0], "trace_crit95": [0.0],
-                    "maxeig": [0.0], "maxeig_crit95": [0.0]}
-        res = coint_johansen(data, det_order, k_ar_diff)
-        lr1 = np.real(res.lr1)
-        lr2 = np.real(res.lr2)
-        cvt = np.real(res.cvt)
-        cvm = np.real(res.cvm)
-        r = 0
-        for i in range(len(lr1)):
-            if lr1[i] > cvt[i, 1]:
-                r += 1
-            else:
-                break
-        rm = 0
-        for i in range(len(lr2)):
-            if lr2[i] > cvm[i, 1]:
-                rm += 1
-            else:
-                break
-        return {"rank_trace": r, "rank_maxeig": rm, "trace": lr1.tolist(), "trace_crit95": cvt[:, 1].tolist(),
-                "maxeig": lr2.tolist(), "maxeig_crit95": cvm[:, 1].tolist()}
-    except Exception:
-        return {"rank_trace": 0, "rank_maxeig": 0, "trace": [0.0], "trace_crit95": [0.0],
-                "maxeig": [0.0], "maxeig_crit95": [0.0]}
-
-
-def bds_residuals(resid: np.ndarray, max_dim: int = 5) -> pd.DataFrame:
-    from statsmodels.tsa.stattools import bds
-
-    stat, pv = bds(np.asarray(resid, float), max_dim=max_dim)
-    return pd.DataFrame({"Chiều nhúng m": list(range(2, max_dim + 1)), "Thống kê BDS": np.atleast_1d(stat),
-                         "p-value": np.atleast_1d(pv)})
-
-
-# ----------------------------------------------------------------------------- Ljung-Box & Variance Ratio
+# ----------------------------------------------------------------------------- Ljung-Box trên phần dư
 def ljung_box(x: np.ndarray, lags: list[int]) -> pd.DataFrame:
     x = np.asarray(x, float)
     x = x - x.mean()
     n = len(x)
     denom = float(np.sum(x ** 2))
+    if denom <= 0:
+        return pd.DataFrame([(h, 0.0, 1.0) for h in lags], columns=["Lag", "Q (Ljung-Box)", "p-value"])
     rho = np.array([np.sum(x[k:] * x[:-k]) / denom for k in range(1, max(lags) + 1)])
     rows = []
     for h in lags:
@@ -226,77 +141,46 @@ def ljung_box(x: np.ndarray, lags: list[int]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["Lag", "Q (Ljung-Box)", "p-value"])
 
 
-def variance_ratio(returns: np.ndarray, qs: list[int]) -> pd.DataFrame:
-    """Lo-MacKinlay (1988): VR(q) và thống kê z* bền với phương sai thay đổi. H0: bước ngẫu nhiên."""
-    r = np.asarray(returns, float)
-    N = len(r)
-    mu = r.mean()
-    a = (r - mu) ** 2
-    var1 = a.sum() / (N - 1)
-    rows = []
-    for q in qs:
-        if q < 2 or q >= N // 2:
-            continue
-        rq = np.convolve(r, np.ones(q), mode="valid")
-        m = q * (N - q + 1) * (1 - q / N)
-        varq = np.sum((rq - q * mu) ** 2) / m
-        vr = varq / var1
-        theta = 0.0
-        for j in range(1, q):
-            delta = N * np.sum(a[j:] * a[:-j]) / (a.sum() ** 2)
-            theta += (2 * (q - j) / q) ** 2 * delta
-        z = np.sqrt(N) * (vr - 1) / np.sqrt(theta)
-        rows.append((q, float(vr), float(z), float(2 * stats.norm.sf(abs(z)))))
-    return pd.DataFrame(rows, columns=["q", "VR(q)", "z*", "p-value"])
+# ----------------------------------------------------------------------------- Diebold–Mariano cơ bản (h = 1)
+def diebold_mariano_basic(
+    y_true: np.ndarray,
+    y_pred_a: np.ndarray,
+    y_pred_b: np.ndarray,
+    loss_func: str = "mse",
+) -> dict:
+    """Kiểm định Diebold–Mariano cơ bản cho dự báo 1 bước (h = 1), không hiệu chỉnh HLN/HAC.
+    Quy ước: d_t = L(e_B, t) - L(e_A, t) => dm_stat > 0 nghĩa là mô hình A có sai số thấp hơn mô hình B.
+    """
+    yt = np.asarray(y_true, float)
+    ya = np.asarray(y_pred_a, float)
+    yb = np.asarray(y_pred_b, float)
+    mask = ~(np.isnan(yt) | np.isnan(ya) | np.isnan(yb))
+    yt, ya, yb = yt[mask], ya[mask], yb[mask]
+    T = len(yt)
+    if T < 10:
+        return {"n": T, "mean_loss_a": np.nan, "mean_loss_b": np.nan, "mean_diff": np.nan, "dm_stat": np.nan, "p_value": np.nan}
 
+    ea, eb = yt - ya, yt - yb
+    if loss_func == "mae":
+        la, lb = np.abs(ea), np.abs(eb)
+    else:
+        la, lb = ea ** 2, eb ** 2
 
-def bds_with_exog(y: np.ndarray, x: np.ndarray, p: int = 3, max_dim: int = 4) -> float:
-    """p-value BDS (nhỏ nhất qua các chiều nhúng, hiệu chỉnh Bonferroni) trên phần dư của mô hình TUYẾN TÍNH
-    y_t ~ const + y_{t-1..p} + x_{t-1..p}. Bác bỏ i.i.d. ⇒ còn phụ thuộc phi tuyến mà quan hệ tuyến tính (kể cả X) chưa giải thích."""
-    y, x = np.asarray(y, float), np.asarray(x, float)
-    Y = y[p:]
-    Z = np.column_stack([np.ones(len(Y)), _lag_mat(y, p), _lag_mat(x, p)])
-    beta, *_ = np.linalg.lstsq(Z, Y, rcond=None)
-    res = Y - Z @ beta
-    t = bds_residuals(res, max_dim)
-    return float(min(1.0, t["p-value"].min() * len(t)))
+    d = lb - la
+    mean_a = float(np.mean(la))
+    mean_b = float(np.mean(lb))
+    dbar = float(np.mean(d))
+    var_d = float(np.var(d, ddof=1)) if T > 1 else 0.0
+    if var_d <= 1e-18:
+        return {"n": T, "mean_loss_a": mean_a, "mean_loss_b": mean_b, "mean_diff": dbar, "dm_stat": 0.0, "p_value": 1.0}
 
-
-def johansen_beta(levels: np.ndarray, r: int, k_ar_diff: int = 2, det_order: int = 0) -> np.ndarray:
-    """Vector đồng liên kết β (chuẩn hoá hệ số của biến đầu tiên = 1), shape (n_vars, r)."""
-    from statsmodels.tsa.vector_ar.vecm import coint_johansen
-
-    try:
-        levels = np.asarray(levels, float)
-        res = coint_johansen(levels, det_order, k_ar_diff)
-        b = np.real(res.evec[:, :r])
-        norm = b[0:1, :]
-        norm[np.isclose(norm, 0.0)] = 1.0
-        return b / norm
-    except Exception:
-        n_vars = levels.shape[1] if hasattr(levels, "shape") and len(levels.shape) > 1 else 1
-        return np.ones((n_vars, max(1, r)))
-
-
-def dm_from_loss_diff(d: np.ndarray, h: int = 1) -> dict:
-    """DM (hiệu chỉnh Harvey-Leybourne-Newbold, phân phối t, hai phía) trên chuỗi chênh lệch tổn thất
-    d_t = L(B) - L(A). mean_diff > 0 ⇒ A tốt hơn B."""
-    d = np.asarray(d, float)
-    d = d[~np.isnan(d)]
-    T = len(d)
-    dbar = float(d.mean()) if T else np.nan
-    dc = d - dbar
-    lrv = float(np.sum(dc ** 2) / max(T, 1))
-    for k in range(1, h):
-        lrv += 2 * float(np.sum(dc[k:] * dc[:-k]) / T)
-    if lrv <= 0 or T < 10:
-        return {"stat": np.nan, "p": np.nan, "mean_diff": dbar, "n": T}
-    dm = dbar / np.sqrt(lrv / T)
-    stat = float(dm * np.sqrt((T + 1 - 2 * h + h * (h - 1) / T) / T))
-    return {"stat": stat, "p": float(2 * stats.t.sf(abs(stat), T - 1)), "mean_diff": dbar, "n": T}
-
-
-def diebold_mariano(e_a: np.ndarray, e_b: np.ndarray, h: int = 1, power: int = 2) -> dict:
-    """DM giữa hai chuỗi sai số dự báo (A so với B)."""
-    e_a, e_b = np.asarray(e_a, float), np.asarray(e_b, float)
-    return dm_from_loss_diff(np.abs(e_b) ** power - np.abs(e_a) ** power, h)
+    dm_stat = float(dbar / np.sqrt(var_d / T))
+    p_val = float(2.0 * stats.norm.sf(abs(dm_stat)))
+    return {
+        "n": T,
+        "mean_loss_a": mean_a,
+        "mean_loss_b": mean_b,
+        "mean_diff": dbar,
+        "dm_stat": dm_stat,
+        "p_value": p_val,
+    }

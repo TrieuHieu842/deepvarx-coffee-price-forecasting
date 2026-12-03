@@ -10,16 +10,16 @@ CSS_PATH = Path(__file__).resolve().parents[1] / "assets" / "style.css"
 STEPS = [
     ("df_clean_panel", "Trang 1 · Dữ liệu sạch"),
     ("d", "Trang 2 · Kiểm định tuyến tính"),
-    ("evidence_nl", "Trang 3 · Kiểm định phi tuyến (BDS & XGBoost)"),
+    ("evidence_nl", "Trang 3 · Đặc trưng phi tuyến (XGBoost)"),
     ("packages", "Trang 4 · Tổng hợp & Chuẩn bị dữ liệu"),
     ("results", "Trang 5 · Mô hình đã huấn luyện"),
 ]
-_EV = ["evidence_lin", "evidence_endog", "johansen_endog_rank", "evidence_nl", "base_set", "ext_set", "ext_sources",
-       "packages", "pkg_meta", "export_paths", "results", "base_model", "johansen_rank"]
+_EV = ["evidence_lin", "evidence_endog", "evidence_nl", "base_set", "ext_set", "ext_sources",
+       "packages", "pkg_meta", "export_paths", "results", "base_model"]
 DOWNSTREAM = {
     "raw": ["df_clean_panel", "df_clean", "x_cols", "train_n", "train_end", "proxy_province", "removal_log", "d",
-            "vecm_hint", "endog_cols", "chosen_endog", "exog_cols", "chosen_x_features"] + _EV,
-    "df_clean": ["d", "vecm_hint"] + _EV,
+            "endog_cols", "chosen_endog", "exog_cols", "chosen_x_features"] + _EV,
+    "df_clean": ["d"] + _EV,
     "base_set": ["ext_set", "ext_sources", "packages", "pkg_meta", "export_paths", "results"],
 }
 

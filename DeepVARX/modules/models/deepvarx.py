@@ -26,33 +26,49 @@ class DeepVARX(nn.Module):
     has_attention = True
 
     def __init__(self, n_in: int, hidden: int = 48, layers: int = 1, dropout: float = 0.0,
-                 n_prov: int = 0, emb_dim: int = 0, residual: bool = True, n_out: int = 1):
+                 n_prov: int = 0, emb_dim: int = 0, residual: bool = True, n_out: int = 1,
+                 use_var_gate: bool = True, use_temporal_attn: bool = True):
         super().__init__()
         self.n_in = n_in
         self.n_out = int(n_out)
         self.residual = residual
+        self.use_var_gate = bool(use_var_gate)
+        self.use_temporal_attn = bool(use_temporal_attn)
+
         # 1. Variable Gating với khởi tạo 0: lúc đầu alpha = 1/V đồng nhất, không làm méo tín hiệu gốc
-        self.var_gate = nn.Linear(n_in, n_in)
-        nn.init.zeros_(self.var_gate.weight)
-        nn.init.zeros_(self.var_gate.bias)
+        self.var_gate = nn.Linear(n_in, n_in) if self.use_var_gate else None
+        if self.var_gate is not None:
+            nn.init.zeros_(self.var_gate.weight)
+            nn.init.zeros_(self.var_gate.bias)
 
         self.embed = ProvinceEmbedding(n_prov, emb_dim)
         self.lstm = nn.LSTM(n_in + self.embed.dim, hidden, num_layers=layers, batch_first=True,
                             dropout=dropout if layers > 1 else 0.0)
-        self.temporal = TemporalAttention(hidden)
+        self.temporal = TemporalAttention(hidden) if self.use_temporal_attn else None
 
         # 2. Residual Head: Linear trực tiếp không qua dropout để đảm bảo gradient truyền thẳng về LSTM
-        self.head = nn.Linear(2 * hidden, self.n_out)
+        head_in = (2 * hidden) if self.use_temporal_attn else hidden
+        self.head = nn.Linear(head_in, self.n_out)
         if self.residual:
             # Khởi tạo trọng số tầng output bằng 0: tại Epoch 0 mô hình trùng khớp Naive Benchmark
             nn.init.zeros_(self.head.weight)
             nn.init.zeros_(self.head.bias)
 
     def forward(self, x: torch.Tensor, pid=None, return_attention: bool = False):
-        alpha = torch.softmax(self.var_gate(x), dim=-1)          # (B, L, V), tổng theo V = 1
-        h, _ = self.lstm(self.embed(x * alpha * self.n_in, pid)) # nhân V để trung bình gate ≈ 1
-        ctx, beta = self.temporal(h)
-        delta = self.head(torch.cat([ctx, h[:, -1]], dim=-1))
+        if self.var_gate is not None:
+            alpha = torch.softmax(self.var_gate(x), dim=-1)          # (B, L, V), tổng theo V = 1
+            x_in = x * alpha * self.n_in                              # nhân V để trung bình gate ≈ 1
+        else:
+            alpha = None
+            x_in = x
+        h, _ = self.lstm(self.embed(x_in, pid))
+        if self.temporal is not None:
+            ctx, beta = self.temporal(h)
+            feat = torch.cat([ctx, h[:, -1]], dim=-1)
+        else:
+            beta = None
+            feat = h[:, -1]
+        delta = self.head(feat)
         if self.residual:
             base_prev = x[:, -1, :self.n_out]
             out = base_prev + delta

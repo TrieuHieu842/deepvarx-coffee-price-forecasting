@@ -30,12 +30,12 @@ def _render_home() -> None:
     c = st.columns(7)
     cards = [
         ("1. Dữ liệu", "Kiểm tra khuyết thiếu, nội suy chống rò rỉ và lọc đa cộng tuyến."),
-        ("2. Tuyến tính", "Kiểm định ADF/KPSS, tương tác nội sinh, CCF, Granger-HC1 và Johansen."),
-        ("3. Phi tuyến", "Kiểm định BDS, Ljung-Box/VR trên 4 tỉnh và tầm quan trọng XGBoost."),
+        ("2. Tuyến tính", "Kiểm định tính dừng ADF/KPSS, tương quan Pearson/Spearman và Granger Causality."),
+        ("3. Phi tuyến", "Đánh giá đóng góp phi tuyến của các biến ngoại sinh bằng XGBoost Feature Importance."),
         ("4. Tổng hợp dữ liệu", "Lọc biến đạt kiểm định (Luồng 1 & 2) và chuẩn bị dữ liệu A/B/C."),
         ("5. Mô hình", "Cấu hình siêu tham số và huấn luyện 5 mô hình dự báo."),
-        ("6. Báo cáo", "Đánh giá chỉ số sai số, đường dự báo và phân tích phần dư."),
-        ("7. Kiểm định DM", "Kiểm định thống kê Diebold–Mariano và Clark–West cho 5 mô hình."),
+        ("6. Báo cáo", "Đánh giá chỉ số sai số, đường dự báo và chẩn đoán phần dư."),
+        ("7. Kiểm định DM", "Kiểm định thống kê Diebold–Mariano theo từng tỉnh cho các mô hình."),
     ]
     for col, (t, body) in zip(c, cards):
         with col:

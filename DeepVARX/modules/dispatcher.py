@@ -26,8 +26,8 @@ def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, t
                    ext: list[str], d: int, train_end, base_model: str = "VAR", write: bool = True,
                    endog_cols: list[str] | None = None, mode: str | None = None,
                    endog_labels: dict[str, str] | None = None, **kwargs) -> tuple[dict, dict]:
-    """Gói A: Tập Cơ Sở (sai phân bậc d; hoặc mức gốc nếu base_model='VECM'). Dùng cho VAR/VECM, VARX.
-    Gói B: Tập Mở Rộng sai phân bậc d (lưu trữ mở rộng).
+    """Gói A: Tập Cơ Sở sai phân chọn lọc (chỉ sai phân biến I(1), giữ nguyên I(0)). Dùng cho VAR, VARX.
+    Gói B: Tập Mở Rộng sai phân chọn lọc (lưu trữ đối chứng).
     Gói C: Tập Mở Rộng mức gốc (d=0), Standard Scaler (theo từng tỉnh ở Panel, hoặc trên TRAIN ở Wide). Dùng cho LSTM, DeepVAR, DeepVARX.
     Mọi gói có cột `split` (train/test theo mốc ngày chung) và `y_level` (giá gốc VNĐ/kg)."""
     if endog_cols is None and "endog_cols" in kwargs:
@@ -69,14 +69,22 @@ def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, t
         return pd.concat([m[keep], m[all_c]], axis=1).reset_index(drop=True)
 
     if is_wide:
-        mu = m.loc[tr, cols_all].mean()
-        sd = m.loc[tr, cols_all].std().replace(0, 1.0).fillna(1.0)
+        tr_idx = np.flatnonzero(tr.to_numpy())
+        n_val = max(1, int(len(tr_idx) * 0.15)) if len(tr_idx) > 10 else 0
+        sub_tr_idx = tr_idx[:len(tr_idx) - n_val] if n_val > 0 else tr_idx
+        mu = m.iloc[sub_tr_idx][cols_all].mean()
+        sd = m.iloc[sub_tr_idx][cols_all].std().replace(0, 1.0).fillna(1.0)
         C = pd.concat([m[keep], (m[cols_all] - mu) / sd], axis=1)
         scalers = {c: (float(mu[c]), float(sd[c])) for c in all_endog}
         lbls = endog_labels or {c: c for c in all_endog}
         entities = [lbls.get(c, c) for c in all_endog]
     else:
-        gb = m[cols_all].where(np.broadcast_to(tr.to_numpy()[:, None], (len(m), len(cols_all)))).groupby(ent, observed=True)
+        sub_tr_mask = np.zeros(len(m), dtype=bool)
+        for e in cats:
+            idx_e = np.flatnonzero((ent == e).to_numpy() & tr.to_numpy())
+            n_val_e = max(1, int(len(idx_e) * 0.15)) if len(idx_e) > 10 else 0
+            sub_tr_mask[idx_e[:len(idx_e) - n_val_e] if n_val_e > 0 else idx_e] = True
+        gb = m[cols_all].where(np.broadcast_to(sub_tr_mask[:, None], (len(m), len(cols_all)))).groupby(ent, observed=True)
         mu, sd = gb.transform("mean"), gb.transform("std").replace(0, 1.0).fillna(1.0)
         C = pd.concat([m[keep], (m[cols_all] - mu) / sd], axis=1)
         C["province_id"] = pd.Categorical(ent, categories=cats).codes
@@ -112,6 +120,9 @@ def build_packages(panel: pd.DataFrame, date_col: str, entity_col: str | None, t
             pk[k].to_csv(DATA_PROC / f, index=False)
             meta["paths"][k] = str(DATA_PROC / f)
         try:
+            if y_levels is not None:
+                y_levels.to_csv(DATA_PROC / "y_levels.csv", index=False)
+                meta["paths"]["y_levels"] = str(DATA_PROC / "y_levels.csv")
             meta_json = {k: v for k, v in meta.items() if k != "y_levels"}
             meta_json["train_end"] = str(meta["train_end"])
             with open(DATA_PROC / "pkg_meta.json", "w", encoding="utf-8") as fp:
@@ -137,8 +148,17 @@ def load_saved_packages() -> tuple[dict, dict] | tuple[None, None]:
         if "y_levels" not in meta or meta["y_levels"] is None:
             dcol = meta.get("date_col", "date")
             ecols = meta.get("endog_cols") or [meta.get("target", "price_dak_lak")]
-            if meta.get("A_mode") == "levels" and all(c in pk["A"].columns for c in [dcol] + ecols):
+            ylvl_path = DATA_PROC / "y_levels.csv"
+            if ylvl_path.exists():
+                meta["y_levels"] = pd.read_csv(ylvl_path)
+            elif meta.get("A_mode") == "levels" and all(c in pk["A"].columns for c in [dcol] + ecols):
                 meta["y_levels"] = pk["A"][[dcol] + ecols].copy()
+            elif all(c in pk["C"].columns for c in [dcol] + ecols) and "scalers" in meta:
+                yl = pk["C"][[dcol]].copy()
+                for c in ecols:
+                    mu_c, sd_c = meta["scalers"][c]
+                    yl[c] = pk["C"][c] * sd_c + mu_c
+                meta["y_levels"] = yl
         return pk, meta
     except Exception:
         return None, None

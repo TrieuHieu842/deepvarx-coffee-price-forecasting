@@ -5,7 +5,6 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from scipy import stats
 
 import modules.data_utils
 importlib.reload(modules.data_utils)
@@ -54,6 +53,9 @@ def avg_metrics(m):
     return res[m]["metrics"]
 
 
+BEST_HIGHLIGHT_COLOR = "#eaf4ee"
+
+
 tab1, tab2, tab3 = st.tabs(["Hiệu suất dự báo", "Đường dự báo", "Phân tích phần dư"])
 
 # =============================================================================== TAB 1
@@ -93,17 +95,12 @@ with tab1:
         "sMAPE (%)": "{:.2f}%", "R²": "{:.4f}", "Đúng hướng (%)": "{:.1f}%",
         "Mức cải thiện so với VAR (%)": "{:+.1f}%"
     }
-    min_cols = [c for c in ["RMSE", "MAE", "MAPE (%)", "sMAPE (%)"] if c in tbl.columns]
-    max_cols = [c for c in ["R²", "Đúng hướng (%)"] if c in tbl.columns]
-
+    non_naive = tbl[tbl["Mô hình"] != "Naive (tham chiếu)"]
+    best_model = non_naive.iloc[0]["Mô hình"] if not non_naive.empty else None
     styled = tbl.style.apply(
-        lambda r: ["background-color: #eaf2fb; font-weight: 600" if r["Mô hình"] == "DeepVARX" else "" for _ in r],
+        lambda r: [f"background-color: {BEST_HIGHLIGHT_COLOR}; font-weight: 600" if r["Mô hình"] == best_model else "" for _ in r],
         axis=1,
     ).format(fmt_dict, na_rep="–")
-    if min_cols:
-        styled = styled.highlight_min(subset=min_cols, color="#eaf4ee")
-    if max_cols:
-        styled = styled.highlight_max(subset=max_cols, color="#eaf4ee")
 
     st.dataframe(styled, width="stretch", hide_index=True)
 
@@ -141,10 +138,10 @@ with tab1:
         piv = pd.concat({m: res[m]["by_prov"].set_index("province")["RMSE"] for m in names}, axis=1)
         piv["Naive"] = naive_by.set_index("province")["RMSE"]
         st.markdown("**RMSE (VNĐ/kg)**")
-        st.dataframe(piv.style.format("{:,.1f}").highlight_min(axis=1, subset=names, color="#eaf4ee"), width="stretch")
+        st.dataframe(piv.style.format("{:,.1f}").highlight_min(axis=1, subset=names, color=BEST_HIGHLIGHT_COLOR), width="stretch")
         pm_ = pd.concat({m: res[m]["by_prov"].set_index("province")["MAPE (%)"] for m in names}, axis=1)
         st.markdown("**MAPE (%)**")
-        st.dataframe(pm_.style.format("{:.2f}").highlight_min(axis=1, color="#eaf4ee"), width="stretch")
+        st.dataframe(pm_.style.format("{:.2f}").highlight_min(axis=1, color=BEST_HIGHLIGHT_COLOR), width="stretch")
 
     t2_path = Path("data/processed/tier2_controlled.json")
     t2_runs_path = Path("grid_search_export/tier2_controlled_runs.csv")
@@ -171,7 +168,7 @@ with tab1:
                 t2_tbl = pd.DataFrame(fmt_rows)
                 st.dataframe(
                     t2_tbl.style.apply(
-                        lambda r: ["background-color: #eaf2fb; font-weight: 600" if r["Mô hình"] == "DeepVARX" else "" for _ in r],
+                        lambda r: [f"background-color: {BEST_HIGHLIGHT_COLOR}; font-weight: 600" if r["Mô hình"] == "DeepVARX" else "" for _ in r],
                         axis=1,
                     ),
                     width="stretch",
@@ -214,39 +211,101 @@ with tab2:
 
 # =============================================================================== TAB 3
 with tab3:
-    sc3 = st.selectbox("Phạm vi phần dư", ["Tất cả tỉnh (gộp)"] + provs, key="sc3")
+    sc3 = st.selectbox("Phạm vi phần dư", provs, key="sc3")
     pick = st.multiselect("So sánh phần dư của", names, default=[m for m in ("VARX", "DeepVARX") if m in names])
 
-    def resid_of(m):
-        f = P[m] if sc3.startswith("Tất") else P[m][P[m]["province"] == sc3]
-        return f["e"].to_numpy()
+    def resid_df(m):
+        return P[m][P[m]["province"] == sc3].sort_values("date")
 
-    fig = go.Figure()
-    for m in pick:
-        e = resid_of(m)
-        if e.std() > 0:
-            xs = np.linspace(e.min() - e.std(), e.max() + e.std(), 300)
-            fig.add_trace(go.Scatter(x=xs, y=stats.gaussian_kde(e)(xs), name=m))
-    if pick:
-        e0 = resid_of(pick[0])
-        xs = np.linspace(e0.min() - e0.std(), e0.max() + e0.std(), 300)
-        fig.add_trace(go.Scatter(x=xs, y=stats.norm.pdf(xs, 0, e0.std()), name=f"Chuẩn N(0,σ) của {pick[0]}",
-                                 line=dict(dash="dot", color="gray")))
-    fig.add_vline(x=0, line_dash="dash")
-    fig.update_layout(height=340, margin=dict(t=30, b=10), xaxis_title="Phần dư (VNĐ/kg)", yaxis_title="Mật độ",
-                      legend=dict(orientation="h"))
-    st.plotly_chart(fig, width="stretch")
+    def _tab3_layout(fig_obj, title_text, x_title, y_title, **extra):
+        fig_obj.update_layout(
+            height=380,
+            margin=dict(t=78, b=48),
+            title=dict(text=title_text, x=0, xanchor="left", y=0.96, yanchor="top"),
+            xaxis_title=x_title,
+            yaxis_title=y_title,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+            **extra,
+        )
+
+    c_r1, c_r2 = st.columns(2, gap="medium")
+    with c_r1:
+        fig_ts = go.Figure()
+        for m in pick:
+            df_r = resid_df(m)
+            fig_ts.add_trace(go.Scatter(x=df_r["date"], y=df_r["e"], name=m, line=dict(width=1.2)))
+        fig_ts.add_hline(y=0, line_dash="dash", line_color="gray")
+        _tab3_layout(
+            fig_ts,
+            f"Diễn biến sai số dự báo theo thời gian ({sc3})",
+            "Ngày",
+            "Phần dư e_t = y_t - ŷ_t (VNĐ/kg)",
+            hovermode="x unified",
+        )
+        st.plotly_chart(fig_ts, width="stretch")
+
+    with c_r2:
+        fig_hist = go.Figure()
+        for m in pick:
+            df_r = resid_df(m)
+            fig_hist.add_trace(go.Histogram(x=df_r["e"], name=m, opacity=0.55, nbinsx=50))
+        fig_hist.add_vline(x=0, line_dash="dash", line_color="gray")
+        _tab3_layout(
+            fig_hist,
+            f"Phân phối sai số dự báo ({sc3})",
+            "Phần dư (VNĐ/kg)",
+            "Số phiên",
+            barmode="overlay",
+        )
+        st.plotly_chart(fig_hist, width="stretch")
+
+    st.markdown(f"**Bảng tóm tắt chẩn đoán phần dư — {sc3}**")
     drows = []
     for m in names:
-        e = resid_of(m)
-        drows.append({"Mô hình": m, "Bias (TB)": e.mean(), "Độ lệch chuẩn": e.std(), "Skewness": stats.skew(e),
-                      "Excess kurtosis": stats.kurtosis(e), "p Jarque-Bera": float(stats.jarque_bera(e).pvalue),
-                      "p Ljung-Box(10)": float(ljung_box(e, [10])["p-value"].iloc[0])})
-    st.dataframe(pd.DataFrame(drows).style.format({"Bias (TB)": "{:,.1f}", "Độ lệch chuẩn": "{:,.1f}", "Skewness": "{:.2f}",
-                                                   "Excess kurtosis": "{:.2f}", "p Jarque-Bera": "{:.4f}",
-                                                   "p Ljung-Box(10)": "{:.4f}"}), width="stretch", hide_index=True)
-    if sc3.startswith("Tất"):
-        st.caption("Khi gộp nhiều tỉnh, kiểm định Ljung-Box chỉ mang tính tham khảo; nên chọn từng tỉnh để kiểm tra tự tương quan.")
+        e = resid_df(m)["e"].to_numpy()
+        lb = ljung_box(e, [10])
+        drows.append({
+            "Mô hình": m,
+            "Bias (TB, VNĐ/kg)": float(e.mean()),
+            "Độ lệch chuẩn (VNĐ/kg)": float(e.std()),
+            "Q Ljung–Box(10)": float(lb["Q (Ljung-Box)"].iloc[0]),
+            "p Ljung–Box(10)": float(lb["p-value"].iloc[0]),
+        })
+    st.dataframe(
+        pd.DataFrame(drows).style.format({
+            "Bias (TB, VNĐ/kg)": "{:+,.2f}",
+            "Độ lệch chuẩn (VNĐ/kg)": "{:,.2f}",
+            "Q Ljung–Box(10)": "{:.2f}",
+            "p Ljung–Box(10)": "{:.4f}",
+        }),
+        width="stretch",
+        hide_index=True,
+    )
+
+    with st.expander("Bảng tóm tắt Bias và Ljung–Box(10) trên cả 4 tỉnh", expanded=False):
+        sum_rows = []
+        for m in names:
+            for pv in provs:
+                e = P[m][P[m]["province"] == pv].sort_values("date")["e"].to_numpy()
+                lb = ljung_box(e, [10])
+                sum_rows.append({
+                    "Mô hình": m,
+                    "Tỉnh": pv,
+                    "Bias (VNĐ/kg)": float(e.mean()),
+                    "Độ lệch chuẩn": float(e.std()),
+                    "Q Ljung–Box(10)": float(lb["Q (Ljung-Box)"].iloc[0]),
+                    "p Ljung–Box(10)": float(lb["p-value"].iloc[0]),
+                })
+        st.dataframe(
+            pd.DataFrame(sum_rows).style.format({
+                "Bias (VNĐ/kg)": "{:+,.2f}",
+                "Độ lệch chuẩn": "{:,.2f}",
+                "Q Ljung–Box(10)": "{:.2f}",
+                "p Ljung–Box(10)": "{:.4f}",
+            }),
+            width="stretch",
+            hide_index=True,
+        )
 
 st.divider()
 st.page_link("pages/7_Kiem_dinh_Thong_ke_DM.py", label="Chuyển sang Trang 7 · Kiểm định Thống kê So sánh Mô hình (Diebold–Mariano)")

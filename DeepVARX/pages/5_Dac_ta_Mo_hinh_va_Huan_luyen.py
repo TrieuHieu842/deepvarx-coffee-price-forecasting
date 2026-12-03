@@ -24,7 +24,6 @@ from modules.data_utils import compute_d_map, difference, metrics, selective_dif
 from modules.model_specs import ORDER, PROFILES, allocation
 from modules.models.baseline_varx import run_local_pkg, run_wide_pkg, select_order
 from modules.models.deepvar import DeepVAR, DeepVARConfig
-from modules.stat_tests import johansen_beta
 from modules.ui import require, setup_page
 import modules.dispatcher
 
@@ -82,7 +81,6 @@ ents, d, train_end = meta["entities"], meta["d"], meta["train_end"]
 base_set, ext_set = meta["base"], meta["ext"]
 endog_list = meta.get("endog_cols") or [target]
 endog_labels = meta.get("endog_labels") or {c: c for c in endog_list}
-jr = max(int(st.session_state.get("johansen_rank") or 1), 1)
 
 try:
     import torch  # noqa: F401
@@ -135,7 +133,7 @@ if is_linear:
     pkg_df = pk[alloc["pkg"]]
     groups = None if is_wide else dict(tuple(pkg_df.groupby(entity_col, observed=True)))
 
-    def order_for(g, crit_, mp, mq, ect_r_=0):
+    def order_for(g, crit_, mp, mq):
         cols = endog_list + exog_actual
         g = g.sort_values(date_col)
         is_tr = g["split"].to_numpy() == "train"
@@ -146,22 +144,14 @@ if is_linear:
         else:
             dd, off = g[cols].to_numpy(float), 0
         rows_end = int((g["split"].to_numpy()[off:] == "train").sum())
-        ect_d = None
-        if ect_r_ > 0 and len(endog_list) >= 2 and is_wide:
-            y_lvl_s = meta["y_levels"].sort_values(date_col)
-            lvl_m = y_lvl_s[endog_list].to_numpy(float)
-            d2i = {pd.Timestamp(dt): idx for idx, dt in enumerate(y_lvl_s[date_col])}
-            eff_gi = np.array([d2i[pd.Timestamp(dt)] for dt in g[date_col].to_numpy()[off:]], dtype=int)
-            beta_j = johansen_beta(lvl_m[:int(eff_gi[rows_end - 1]) + 1], ect_r_, 2)
-            ect_d = lvl_m[np.maximum(eff_gi - 1, 0)] @ beta_j
         return select_order(dd[:, :len(endog_list)], dd[:, len(endog_list):] if has_x else None,
-                            rows_end, int(mp), int(mq), crit_, direct_exog=ect_d)
+                            rows_end, int(mp), int(mq), crit_)
 
-    p_fixed = int(hp_locked.get("p", 3))
-    q_fixed = int(hp_locked.get("q", 3 if has_x else 0)) if has_x else 0
+    p_fixed = int(hp_locked.get("p", 2))
+    q_fixed = int(hp_locked.get("q", 1 if has_x else 0)) if has_x else 0
     shrink_fixed = float(hp_locked.get("shrinkage", 1.0))
 
-    st.caption("Bậc trễ (p, q) cố định theo tiêu chí BIC (Schwarz, 1978) trên tập TRAIN. Ước lượng OLS chuẩn (shrinkage γ = 1.0, chỉ sai phân biến I(1), giữ nguyên biến I(0)).")
+    st.caption("Bậc trễ (p, q) cố định theo tiêu chí BIC (Schwarz, 1978) trên chuỗi sai phân chọn lọc tập TRAIN. Ước lượng OLS chuẩn (shrinkage γ = 1.0).")
     q1, q2, q3 = st.columns(3)
     hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 10, value=p_fixed, disabled=True, key=f"locked_p_{name}"))
     hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}"))
@@ -170,18 +160,14 @@ if is_linear:
     hp["alpha"] = None
     hp["per_prov"] = False
     hp["ect"] = 0
-    if meta["A_mode"] == "levels":
-        ect_fixed = int(hp_locked.get("ect", jr))
-        st.checkbox(f"Hiệu chỉnh sai số VECM (ECT_{{t-1}}, hạng r = {ect_fixed} chỉ từ {len(endog_list)} biến Y)", value=ect_fixed > 0, disabled=True, key=f"locked_ect_{name}")
-        hp["ect"] = ect_fixed
 
     with st.expander("Bảng đối chiếu bậc trễ theo BIC trên TRAIN", expanded=False):
         if is_wide:
-            grid_bic, _ = order_for(pkg_df, "BIC", 6, 4 if has_x else 0, ect_r_=hp["ect"])
+            grid_bic, _ = order_for(pkg_df, "BIC", 6, 4 if has_x else 0)
             st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
         else:
             proxy = st.session_state.get("proxy_province") or ents[0]
-            grid_bic, _ = order_for(groups[proxy if proxy in groups else ents[0]], "BIC", 6, 4 if has_x else 0, ect_r_=hp["ect"])
+            grid_bic, _ = order_for(groups[proxy if proxy in groups else ents[0]], "BIC", 6, 4 if has_x else 0)
             st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
 else:
     seq_fixed = int(hp_locked.get("seq_len", 5))

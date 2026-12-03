@@ -9,8 +9,8 @@ importlib.reload(modules.dispatcher)
 
 from modules.data_utils import compute_d_map, difference, selective_difference
 from modules.feature_selection import vif_table
-from modules.panel_data import is_endog_derived_col, is_prelagged_or_ecm_col, panel_diff_train, train_end_from_ratio
-from modules.stat_tests import adf_kpss, integration_order, johansen_rank
+from modules.panel_data import is_endog_derived_col, is_prelagged_or_ecm_col, panel_diff_train
+from modules.stat_tests import adf_kpss, integration_order
 from modules.ui import fmt_p, require, reset_downstream, setup_page
 
 setup_page("4 · Tổng hợp & Chuẩn bị dữ liệu")
@@ -31,11 +31,12 @@ d = st.session_state["d"]
 d_eff = max(d, 1)
 ev_lin = st.session_state["evidence_lin"].set_index("Biến")
 ev_nl = st.session_state["evidence_nl"].set_index("Biến")
-if not set(xcols) <= set(ev_lin.index) or not set(xcols) <= set(ev_nl.index) or "Gain share (%)" not in ev_nl.columns:
-    st.warning("Bằng chứng ở Trang 2/3 chưa đầy đủ hoặc không khớp danh sách biến hiện tại. Hãy mở lại Trang 2 và Trang 3.")
+required_lin = {"Granger tỉnh đạt", "p Granger (min)", "Pearson TB", "Spearman TB"}
+if not set(xcols) <= set(ev_lin.index) or not set(xcols) <= set(ev_nl.index) or not required_lin <= set(ev_lin.columns) or "Gain share (%)" not in ev_nl.columns:
+    st.warning("Bằng chứng ở Trang 2/3 chưa đầy đủ hoặc không khớp định dạng mới. Hãy mở lại Trang 2 và Trang 3.")
     st.stop()
 
-st.caption("Tổng hợp bằng chứng kiểm định đa tỉnh từ Trang 1–3, tự động chọn các biến vượt qua tiêu chuẩn kiểm định và đóng gói dữ liệu A/B/C.")
+st.caption("Tổng hợp bằng chứng kiểm định đa tỉnh từ Trang 1–3, lựa chọn tập biến ngoại sinh đầu vào thống nhất và đóng gói dữ liệu A/B/C.")
 
 
 @st.cache_data(show_spinner="Đang tổng hợp tính dừng…")
@@ -77,11 +78,11 @@ if xcols:
     R["d_i"] = stn["d_i"]
     R["stat_ok"] = stn["ok"].map(lambda v: True if v is None or v != v else bool(v))
     R["vif"] = vif
+    R["pearson_r"] = ev_lin.loc[xcols, "Pearson TB"].astype(float)
+    R["spearman_r"] = ev_lin.loc[xcols, "Spearman TB"].astype(float)
     R["gr_cnt"] = ev_lin.loc[xcols, "Granger tỉnh đạt"].astype(int)
-    R["gr_p_min"] = ev_lin.loc[xcols, "p Granger (thô min)"]
-    R["gr_p_med"] = ev_lin.loc[xcols, "p Granger (thô med)"]
-    R["ccf_cnt"] = ev_lin.loc[xcols, "CCF tỉnh đạt"].astype(int)
-    R["ccf_lag"] = ev_lin.loc[xcols, "Trễ CCF"]
+    R["gr_p_min"] = ev_lin.loc[xcols, "p Granger (min)"]
+    R["gr_p_med"] = ev_lin.loc[xcols, "p Granger (med)"]
     R["xgb_share"] = ev_nl.loc[xcols, "Gain share (%)"].astype(float)
     R["xgb_rank"] = ev_nl.loc[xcols, "Hạng XGB"].astype(int)
     R["xgb_r2"] = ev_nl.loc[xcols, "R2_val"].astype(float)
@@ -159,34 +160,22 @@ else:
         )
         st.dataframe(y_styled, width="stretch", hide_index=True)
 
-        notes_y = []
-        if is_wide and len(valid_y_cols) >= 2 and d == 1:
-            r_j = st.session_state.get("johansen_endog_rank")
-            if r_j is None:
-                try:
-                    r_j = int(johansen_rank(proxy_df.iloc[:train_n][valid_y_cols].to_numpy(), 0, 2)["rank_trace"])
-                except Exception:
-                    r_j = None
-            if r_j is not None:
-                notes_y.append(f"Đồng liên kết Johansen nội bộ: hạng r = **{r_j}**")
         eg_pairs = st.session_state.get("endog_granger_sig_pairs")
         if eg_pairs is not None and len(valid_y_cols) >= 2:
             total_eg = len(valid_y_cols) * (len(valid_y_cols) - 1)
-            notes_y.append(f"Tương tác Granger chéo giữa các tỉnh: **{eg_pairs}/{total_eg}** cặp có ý nghĩa")
-        if notes_y:
-            st.caption(" · ".join(notes_y))
+            st.caption(f"Tương tác Granger chéo giữa các tỉnh: **{eg_pairs}/{total_eg}** cặp có ý nghĩa.")
 
 # =============================================================================== PHẦN 2: Tiêu chí & Chọn Biến Ngoại sinh (X)
 st.divider()
 st.subheader("2. Biến ngoại sinh (X) — Chọn lọc theo bằng chứng kiểm định")
 
-with st.expander("Cơ sở khoa học và nguồn trích dẫn tiêu chí chọn biến", expanded=False):
+with st.expander("Cơ sở khoa học và tiêu chí chọn biến", expanded=False):
     st.markdown(
         """
-        Một biến ngoại sinh $X$ (đã qua lọc khuyết thiếu, tần suất giả $\\Delta=0 \\ge 95\\%$, trùng biến mức–lợi suất và đa cộng tuyến $\\text{VIF}$ theo [O'Brien, 2007](https://doi.org/10.1007/s11135-006-9018-6)) được chọn khi thỏa mãn ít nhất một trong hai luồng:
-        1. **Luồng 1 — Bằng chứng Tuyến tính:** Đạt kiểm định nhân quả **Granger-HC1** ([Granger, 1969](https://doi.org/10.2307/1912791); sai số chuẩn bền phương sai thay đổi [White, 1980](https://doi.org/10.2307/1912934)) hoặc tương quan chéo **CCF tiền trắng hoá** (*Box & Jenkins, 1976*) trên đa số tỉnh mục tiêu ($\\ge \\lceil K/2 \\rceil$ tỉnh ở $\\alpha = 0.05$) nhằm tránh nhiễu cục bộ tại một tỉnh đơn lẻ.
-        2. **Luồng 2 — Bằng chứng Phi tuyến:** Khi kiểm định **BDS** ([Brock et al., 1996](https://ideas.repec.org/a/taf/emetrv/v15y1996i3p197-235.html)) bác bỏ tính i.i.d. trong phần dư tuyến tính ($p < 0.05$) và mô hình **XGBoost** ([Chen & Guestrin, 2016](https://arxiv.org/abs/1603.02754)) đạt sức giải thích ngoài mẫu $R^2_{\\text{val}} \\ge 0.10$, biến có tỷ trọng **Gain share** $\\ge 1/|X|$ (theo chuẩn ngưỡng `mean` của [scikit-learn SelectFromModel](https://scikit-learn.org/stable/modules/generated/sklearn.feature_selection.SelectFromModel.html)) được giữ lại.
-        3. **Cơ sở miền & nguyên tắc chung:** Phù hợp lý thuyết truyền dẫn giá cà phê ([Mai, Shakur & Cassells, 2018](https://ideas.repec.org/p/ags/aaes18/277624.html)) và tác động phi tuyến của khí hậu lên cà phê ([Bunn et al., 2015](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0140490)). Tất cả mô hình có biến ngoại sinh (`VARX`, `LSTM`, `DeepVARX`) dùng chung tập $X$ đã chốt để đối chiếu công bằng.
+        Một biến ngoại sinh $X$ (đã qua lọc khuyết thiếu, biến ít biến động $\\Delta=0 \\ge 95\\%$, trùng biến mức–lợi suất và đa cộng tuyến $\\text{VIF}$) được lựa chọn dựa trên sự kết hợp của hai luồng đánh giá trên tập Train/Validation:
+        1. **Luồng 1 — Phân tích Tuyến tính & Tương quan:** Đánh giá tương quan **Pearson**, **Spearman** và kiểm định nhân quả **Granger Causality** trên đa số tỉnh mục tiêu ($\\ge \\lceil K/2 \\rceil$ tỉnh ở $\\alpha = 0.05$) nhằm tránh phụ thuộc vào nhiễu cục bộ.
+        2. **Luồng 2 — Đánh giá Phi tuyến (XGBoost Feature Importance):** Huấn luyện mô hình XGBRegressor trên tập Train/Validation nội bộ (80/20, không chạm tập Test). Khi mô hình đạt $R^2_{\\text{val}} \\ge 0.10$, các biến thuộc **nhóm Top 4 theo XGBoost Gain** (hạng $\\le 4$) được lựa chọn để không bỏ sót các yếu tố tỷ giá, mùa vụ có đóng góp phi tuyến.
+        3. **Nguyên tắc đối chiếu công bằng:** Tất cả mô hình có biến ngoại sinh (`VARX`, `LSTM`, `DeepVARX`) sử dụng chung tập biến $X$ đã chốt.
         """
     )
 
@@ -202,21 +191,21 @@ avail_x = [
     and not is_prelagged_or_ecm_col(c)
 ]
 
-# Thiết lập ngưỡng định lượng minh bạch
 c_crit1, c_crit2 = st.columns(2)
 min_prov_req = c_crit1.slider(
-    "Ngưỡng nhất quán tuyến tính (số tỉnh tối thiểu đạt Granger hoặc CCF)",
+    "Ngưỡng nhất quán tuyến tính (số tỉnh tối thiểu đạt Granger)",
     1, max(1, n_prov), max(1, (n_prov + 1) // 2),
 )
 xgb_rule = c_crit2.selectbox(
     "Ngưỡng đóng góp phi tuyến (XGBoost Gain, khi R²_val ≥ 0.10)",
-    ["Vượt trung bình đồng đều (Gain share ≥ 1/|X|)", "Nhóm nửa trên (Top 50% theo Gain)", "Không lọc thêm theo XGBoost"],
+    ["Nhóm Top 4 theo Gain (hạng ≤ 4)", "Vượt trung bình đồng đều (Gain share ≥ 1/|X|)", "Nhóm nửa trên (Top 50% theo Gain)", "Không lọc thêm theo XGBoost"],
     index=0,
 )
 
 unif_pct = 100.0 / max(1, len(avail_x))
 r2_xgb_now = float(R["xgb_r2"].iloc[0]) if not R.empty else 0.0
 top_half_k = max(1, (len(avail_x) + 1) // 2)
+top4_k = min(4, len(avail_x))
 
 lin_pass = {}
 nl_pass = {}
@@ -226,9 +215,11 @@ for c in avail_x:
         lin_pass[c] = nl_pass[c] = both_pass[c] = False
         continue
     row = R.loc[c]
-    ok_lin = (int(row["gr_cnt"]) >= min_prov_req) or (int(row["ccf_cnt"]) >= min_prov_req)
+    ok_lin = int(row["gr_cnt"]) >= min_prov_req
     if r2_xgb_now < 0.10 or xgb_rule.startswith("Không"):
         ok_nl = False
+    elif xgb_rule.startswith("Nhóm Top 4"):
+        ok_nl = int(row["xgb_rank"]) <= top4_k
     elif xgb_rule.startswith("Vượt"):
         ok_nl = float(row["xgb_share"]) >= unif_pct
     else:
@@ -240,7 +231,6 @@ for c in avail_x:
 auto_selected_vars = [c for c in avail_x if both_pass[c]]
 lin_only_vars = [c for c in avail_x if lin_pass[c]]
 
-# Tự động đồng bộ danh sách biến theo ngưỡng khi mới vào hoặc khi bấm nút
 crit_sig = (min_prov_req, xgb_rule, tuple(avail_x))
 if st.session_state.get("_last_crit_sig") != crit_sig:
     st.session_state["_last_crit_sig"] = crit_sig
@@ -277,7 +267,7 @@ def _row_status(c: str) -> str:
     if c not in R.index:
         return "–"
     r = R.loc[c]
-    near_lin = (int(r["gr_cnt"]) >= 1) or (int(r["ccf_cnt"]) >= 1) or (pd.notna(r["gr_p_min"]) and 0.05 <= float(r["gr_p_min"]) < 0.10)
+    near_lin = (int(r["gr_cnt"]) >= 1) or (pd.notna(r["gr_p_min"]) and 0.05 <= float(r["gr_p_min"]) < 0.10)
     near_nl = (r2_xgb_now >= 0.10) and (float(r["xgb_share"]) >= 0.80 * unif_pct)
     if near_lin or near_nl:
         return "Gần đạt"
@@ -315,8 +305,9 @@ with st.expander("Bảng đối chiếu bằng chứng kiểm định biến ngo
                 "Luồng đạt": _pass_channel(c),
                 "Tính dừng": "–" if r["d_i"] != r["d_i"] else f"d={int(r['d_i'])} (" + ("Đạt" if r["stat_ok"] else "Chưa dừng") + ")",
                 "VIF": f"{r['vif']:.1f}" + (" (Cao)" if r["vif"] >= 10 else ""),
+                "Pearson TB": f"{r['pearson_r']:+.3f}",
+                "Spearman TB": f"{r['spearman_r']:+.3f}",
                 "Granger (tỉnh)": f"{int(r['gr_cnt'])}/{n_prov} (p_min={fmt_p(r['gr_p_min'])})",
-                "CCF (tỉnh)": f"{int(r['ccf_cnt'])}/{n_prov}" + (f" (lag {int(r['ccf_lag'])})" if pd.notna(r["ccf_lag"]) else ""),
                 "XGBoost Gain": f"{r['xgb_share']:.2f}% (#{int(r['xgb_rank'])})",
             })
         M = pd.DataFrame(rows_m)
@@ -329,17 +320,15 @@ with st.expander("Bảng đối chiếu bằng chứng kiểm định biến ngo
         st.info("Không có biến ngoại sinh X khả dụng.")
 
 if chosen_x:
-    st.caption(f"Đã chọn **{len(chosen_x)}** biến ngoại sinh theo kiểm định: {', '.join(chosen_x)}")
+    st.caption(f"Đã chọn **{len(chosen_x)}** biến ngoại sinh: {', '.join(chosen_x)}")
 else:
     st.warning("Chưa có biến ngoại sinh nào được chọn — các mô hình sẽ chạy chỉ với chuỗi nội sinh Y.")
 
 # =============================================================================== PHẦN 3: Xác nhận & Chuẩn bị dữ liệu
 st.divider()
-base_model = st.session_state.get("base_model", "VAR")
+base_model = "VAR"
 new_end = train_end
-r_show = st.session_state.get("johansen_rank")
-bm_desc = f"{base_model} (r = {int(r_show)})" if (base_model == "VECM" and r_show) else base_model
-st.caption(f"Cấu hình mặc định áp dụng: **70% TRAIN** (59.5% Train + 10.5% Validation, đến {new_end:%d/%m/%Y}) / **30% TEST** · Mô hình tuyến tính nền: **{bm_desc}**.")
+st.caption(f"Cấu hình mặc định áp dụng: **70% TRAIN** (59.5% Train + 10.5% Validation, đến {new_end:%d/%m/%Y}) / **30% TEST** · Mô hình tuyến tính nền: **VAR / VARX (sai phân chọn lọc)**.")
 clicked = st.button("Xác nhận bộ biến & Tạo dữ liệu huấn luyện", type="primary", use_container_width=True,
                     disabled=not chosen_endog)
 

@@ -114,10 +114,9 @@ def run_local_pkg(g: pd.DataFrame, date_col: str, target: str, feats: list[str],
                   lasso_alpha: float | None = None, ect_rank: int = 0, k_ar_diff: int = 2,
                   levels_input: bool = False, endog_cols: list[str] | None = None,
                   shrinkage: float = 1.0, d_map: dict[str, int] | None = None, **kwargs):
-    """Chạy VAR/VARX/VARX-L (hoặc VECM/VECM-X khi ect_rank > 0) cho MỘT tỉnh."""
+    """Chạy VAR/VARX/VARX-L trên chuỗi sai phân chọn lọc cho MỘT tỉnh."""
     if endog_cols is None and "endog_cols" in kwargs:
         endog_cols = kwargs["endog_cols"]
-    from modules.stat_tests import johansen_beta
 
     g = g.sort_values(date_col).reset_index(drop=True)
     endog_names = [c for c in endog_cols if c in g.columns] if endog_cols else [target]
@@ -139,18 +138,8 @@ def run_local_pkg(g: pd.DataFrame, date_col: str, target: str, feats: list[str],
     endog = dd[:, :len(endog_names)]
     exog = dd[:, len(endog_names):] if exog_names else None
 
-    ect_lag1, ect_names = None, None
-    if ect_rank > 0 and len(endog_names) >= 2:
-        # Chuẩn Johansen: CHỈ ước lượng đồng liên kết trên các chuỗi nội sinh Y (I(1)) và lấy 1 trễ t-1
-        y_lev = g[endog_names].to_numpy(float)
-        beta = johansen_beta(y_lev[:rows_end + off], ect_rank, k_ar_diff)
-        ect_all = y_lev @ beta
-        ect_lag1 = ect_all[off - 1 : -1] if off > 0 else ect_all
-        ect_names = [f"ECT_{r+1}" for r in range(ect_lag1.shape[1])]
-
     lvl = g["y_level"].to_numpy(float)
-    pred_mat, mdl = _fit_and_forecast_linear(endog, exog, endog_names, exog_names, rows_end, p, q, lasso_alpha,
-                                             direct_exog=ect_lag1, direct_names=ect_names)
+    pred_mat, mdl = _fit_and_forecast_linear(endog, exog, endog_names, exog_names, rows_end, p, q, lasso_alpha)
     gi = np.arange(rows_end, n) + off
     y_d = eff_map.get(target, d)
     y_pred = reconstruct_level(lvl, gi, y_d, pred_mat[:, 0])
@@ -173,9 +162,7 @@ def run_wide_pkg(pkg_df: pd.DataFrame, y_levels_df: pd.DataFrame, date_col: str,
                  ect_rank: int = 0, k_ar_diff: int = 2, levels_input: bool = False,
                  shrinkage: float = 1.0, endog_labels: dict[str, str] | None = None,
                  d_map: dict[str, int] | None = None):
-    """Chạy VAR/VARX (hoặc VECM/VECM-X khi ect_rank > 0) đồng thời cho toàn bộ hệ nội sinh ở chế độ Wide."""
-    from modules.stat_tests import johansen_beta
-
+    """Chạy VAR/VARX đồng thời cho toàn bộ hệ nội sinh ở chế độ Wide trên dữ liệu sai phân chọn lọc."""
     pkg_df = pkg_df.sort_values(date_col).reset_index(drop=True)
     y_lvl_sorted = y_levels_df.sort_values(date_col).reset_index(drop=True)
     endog_names = [c for c in endog_cols if c in pkg_df.columns]
@@ -203,17 +190,7 @@ def run_wide_pkg(pkg_df: pd.DataFrame, y_levels_df: pd.DataFrame, date_col: str,
     eff_gi = np.array([date_to_idx[pd.Timestamp(dt)] for dt in eff_dates], dtype=int)
     lvl_mat = y_lvl_sorted[endog_names].to_numpy(float)
 
-    ect_lag1, ect_names = None, None
-    if ect_rank > 0 and len(endog_names) >= 2:
-        # Johansen chuẩn: CHỈ dùng 4 chuỗi giá nội sinh Y (I(1)) trên TRAIN; lấy đúng ECT_{t-1} = β^T Y_{t-1}
-        tr_end_gi = int(eff_gi[rows_end - 1]) + 1
-        beta = johansen_beta(lvl_mat[:tr_end_gi], ect_rank, k_ar_diff)
-        prev_idx = np.maximum(eff_gi - 1, 0)
-        ect_lag1 = lvl_mat[prev_idx] @ beta
-        ect_names = [f"ECT_{r+1}" for r in range(ect_lag1.shape[1])]
-
-    pred_mat, mdl = _fit_and_forecast_linear(endog, exog, endog_names, exog_names, rows_end, p, q, lasso_alpha,
-                                             direct_exog=ect_lag1, direct_names=ect_names)
+    pred_mat, mdl = _fit_and_forecast_linear(endog, exog, endog_names, exog_names, rows_end, p, q, lasso_alpha)
 
     test_dates = eff_dates[rows_end:]
     gi = eff_gi[rows_end:]

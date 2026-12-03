@@ -1,5 +1,4 @@
 import itertools
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,16 +8,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from modules.model_specs import ORDER
+from modules.stat_tests import diebold_mariano_basic
 from modules.ui import require, setup_page
-
-# Bảo đảm import được các hàm kiểm định chuẩn từ statistical_evaluation/src
-_STAT_EVAL_DIR = Path(__file__).resolve().parents[1] / "statistical_evaluation"
-if str(_STAT_EVAL_DIR) not in sys.path:
-    sys.path.insert(0, str(_STAT_EVAL_DIR))
-
-from src.clark_west import clark_west_test
-from src.dm_test import diebold_mariano_test
-from src.holm_correction import holm_bonferroni_correction
 
 setup_page("7 · Kiểm định Thống kê DM", icon="")
 st.title("Trang 7 · Kiểm định Thống kê So sánh Mô hình (Diebold–Mariano)")
@@ -32,11 +23,6 @@ GROUP_MAP = {
     "LSTM": "Nội sinh (Y) + Ngoại sinh (X)",
     "DeepVARX": "Nội sinh (Y) + Ngoại sinh (X)",
     "Naive (Random Walk)": "Tham chiếu cơ sở",
-}
-GROUP_COLORS = {
-    "Nội sinh (Y) + Ngoại sinh (X)": "#1f77b4",
-    "Chỉ dùng nội sinh (Y)": "#7f7f7f",
-    "Tham chiếu cơ sở": "#bcbd22",
 }
 
 
@@ -75,7 +61,6 @@ def _load_trained_forecasts() -> pd.DataFrame:
 
     all_df = pd.concat(frames, ignore_index=True)
 
-    # Tạo chuỗi tham chiếu Naive (Random Walk: y_hat_t = y_{t-1}) trên tập (date, province) có y_prev
     if "y_prev" in all_df.columns:
         naive_base = (
             all_df.dropna(subset=["y_true", "y_prev"])
@@ -94,27 +79,12 @@ def _load_trained_forecasts() -> pd.DataFrame:
     return all_df.sort_values(["province", "date", "model"]).reset_index(drop=True)
 
 
-def _is_nested_pair(m1: str, m2: str) -> tuple[bool, str | None, str | None]:
-    """Xác định cặp mô hình lồng nhau hợp lệ theo Clark & West (2007):
-    Naive -> mọi mô hình; VAR -> VARX.
-    Lưu ý: DeepVAR (Global LSTM + Gaussian NLL) và DeepVARX (VarGate + LSTM + TemporalAttn, MSE)
-    không lồng nhau nên dùng Diebold-Mariano (HLN) + Holm-Bonferroni."""
-    if m1 == "Naive (Random Walk)" and m2 != "Naive (Random Walk)":
-        return True, m1, m2
-    if m2 == "Naive (Random Walk)" and m1 != "Naive (Random Walk)":
-        return True, m2, m1
-    if {m1, m2} == {"VAR", "VARX"}:
-        return True, "VAR", "VARX"
-    return False, None, None
-
-
-@st.cache_data(show_spinner="Đang tính kiểm định DM / HLN / Holm / Clark–West…")
+@st.cache_data(show_spinner="Đang tính kiểm định Diebold–Mariano theo từng tỉnh…")
 def compute_dm_tables(fc_df: pd.DataFrame, _sig: tuple) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Tính toán toàn bộ bảng sai số theo tỉnh và bảng kiểm định DM đa cặp."""
+    """Tính bảng sai số theo tỉnh và kiểm định Diebold–Mariano cơ bản cho từng cặp mô hình theo từng tỉnh."""
     if fc_df.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    # 1. Bảng sai số theo từng (province, model)
     err_df = fc_df.copy()
     err_df["err"] = err_df["y_true"] - err_df["y_pred"]
     err_df["sq_err"] = err_df["err"] ** 2
@@ -126,7 +96,6 @@ def compute_dm_tables(fc_df: pd.DataFrame, _sig: tuple) -> tuple[pd.DataFrame, p
     )
     prov_metrics["rmse"] = np.sqrt(prov_metrics["mse"])
 
-    # 2. Bảng kiểm định DM cho mọi cặp mô hình theo từng (province, loss_function)
     provinces = sorted(fc_df["province"].unique())
     models_present = [m for m in ORDER + ["Naive (Random Walk)"] if m in fc_df["model"].unique()]
 
@@ -137,7 +106,6 @@ def compute_dm_tables(fc_df: pd.DataFrame, _sig: tuple) -> tuple[pd.DataFrame, p
         piv_true = sub_p.groupby("date")["y_true"].first()
 
         for loss_fn in ("mse", "mae"):
-            pair_rows = []
             for ma, mb in itertools.combinations(models_present, 2):
                 if ma not in piv_pred.columns or mb not in piv_pred.columns:
                     continue
@@ -148,57 +116,32 @@ def compute_dm_tables(fc_df: pd.DataFrame, _sig: tuple) -> tuple[pd.DataFrame, p
                 if len(aligned) < 10:
                     continue
 
-                res = diebold_mariano_test(
+                res = diebold_mariano_basic(
                     aligned["y"].to_numpy(),
                     aligned["a"].to_numpy(),
                     aligned["b"].to_numpy(),
-                    model_a_name=ma,
-                    model_b_name=mb,
                     loss_func=loss_fn,
-                    horizon=1,
                 )
-                # Quy ước dương: hln_stat > 0 => model_a có tổn thất thấp hơn model_b
-                hln_signed = -float(res.hln_stat) if pd.notna(res.hln_stat) else np.nan
-                mean_diff_signed = float(res.mean_loss_b - res.mean_loss_a) if pd.notna(res.mean_loss_diff) else np.nan
+                better = "Equal"
+                if res["mean_diff"] > 1e-12:
+                    better = ma
+                elif res["mean_diff"] < -1e-12:
+                    better = mb
 
-                is_nested, m_rest, m_unrest = _is_nested_pair(ma, mb)
-                cw_stat, cw_p = np.nan, np.nan
-                if is_nested and loss_fn == "mse" and m_rest and m_unrest:
-                    y_r = aligned["a"].to_numpy() if m_rest == ma else aligned["b"].to_numpy()
-                    y_u = aligned["b"].to_numpy() if m_unrest == mb else aligned["a"].to_numpy()
-                    cw_stat, cw_p, _, _ = clark_west_test(aligned["y"].to_numpy(), y_r, y_u, horizon=1)
-
-                pair_rows.append({
+                rows.append({
                     "province": prov,
                     "loss_function": loss_fn,
                     "model_a": ma,
                     "model_b": mb,
-                    "n_observations": int(res.n_observations),
-                    "mean_loss_a": float(res.mean_loss_a),
-                    "mean_loss_b": float(res.mean_loss_b),
-                    "mean_loss_diff": mean_diff_signed,
-                    "hln_stat": hln_signed,
-                    "hln_p_value": float(res.hln_p_value_two_sided),
-                    "hac_lag": int(res.hac_lag),
-                    "better_by_loss": res.better_model_by_loss,
-                    "is_nested": is_nested,
-                    "nested_restricted_model": m_rest,
-                    "nested_unrestricted_model": m_unrest,
-                    "clark_west_stat": float(cw_stat) if pd.notna(cw_stat) else np.nan,
-                    "clark_west_p_value": float(cw_p) if pd.notna(cw_p) else np.nan,
+                    "n_observations": int(res["n"]),
+                    "mean_loss_a": float(res["mean_loss_a"]),
+                    "mean_loss_b": float(res["mean_loss_b"]),
+                    "mean_loss_diff": float(res["mean_diff"]),
+                    "dm_stat": float(res["dm_stat"]),
+                    "p_value": float(res["p_value"]),
+                    "is_significant": bool(pd.notna(res["p_value"]) and res["p_value"] < 0.05),
+                    "better_by_loss": better,
                 })
-
-            if pair_rows:
-                pvals = [r["hln_p_value"] for r in pair_rows]
-                holm_adj = holm_bonferroni_correction(pvals)
-                for r, hp in zip(pair_rows, holm_adj):
-                    r["holm_p_value"] = float(hp) if pd.notna(hp) else np.nan
-                    r["is_significant_holm"] = bool(pd.notna(hp) and hp < 0.05)
-                    r["better_model_statistical"] = (
-                        r["better_by_loss"] if r["is_significant_holm"] and r["better_by_loss"] != "Equal"
-                        else "None"
-                    )
-                rows.extend(pair_rows)
 
     return prov_metrics, pd.DataFrame(rows)
 
@@ -228,8 +171,7 @@ date_range_str = f"{dates_all.min():%d/%m/%Y} – {dates_all.max():%d/%m/%Y}"
 n_pairs_per_group = len(models_avail) * (len(models_avail) - 1) // 2
 
 st.caption(
-    f"Kiểm định trên kết quả thực tế từ Trang 5 ({n_obs_dyn:,} ngày kiểm thử: {date_range_str}) "
-    "bằng Diebold–Mariano (HAC, HLN 1997, hiệu chỉnh Holm) và Clark–West (2007)."
+    f"Kiểm định Diebold–Mariano cơ bản theo từng tỉnh trên tập kiểm thử ({n_obs_dyn:,} ngày: {date_range_str})."
 )
 
 with st.container(border=True):
@@ -266,7 +208,7 @@ def get_pair_row(prov: str, loss_fn: str, ma: str, mb: str) -> dict | None:
         return None
     r = sub.iloc[0].to_dict()
     if r["model_a"] != ma:
-        r["hln_stat"] = -r["hln_stat"]
+        r["dm_stat"] = -r["dm_stat"]
         r["mean_loss_diff"] = -r["mean_loss_diff"]
         r["mean_loss_a"], r["mean_loss_b"] = r["mean_loss_b"], r["mean_loss_a"]
         r["model_a"], r["model_b"] = ma, mb
@@ -277,14 +219,14 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "1. Tổng quan & Xếp hạng",
     "2. So sánh trực tiếp 2 mô hình",
     "3. Ma trận so sánh các cặp",
-    "4. Mô hình lồng nhau (Clark–West)",
+    "4. Đối chứng đa Seed (Tầng 2)",
     "5. Xuất dữ liệu báo cáo",
 ])
 
 # =============================================================================== TAB 1
 with tab1:
     st.subheader("1. Tổng quan và Xếp hạng theo tỉnh")
-    st.caption("Sai số và kiểm định HLN tính riêng cho tỉnh đang chọn, đối chiếu với Naive (Random Walk). Thống kê HLN > 0 cho thấy sai số thấp hơn Naive.")
+    st.caption("Sai số và kiểm định Diebold–Mariano (DM) tính riêng cho từng tỉnh, đối chiếu với Naive (Random Walk). Thống kê DM > 0 cho thấy sai số thấp hơn Naive.")
 
     t1_c1, t1_c2 = st.columns(2)
     prov_choice = t1_c1.selectbox("Khu vực đánh giá", avail_provinces, key="tab1_prov")
@@ -302,9 +244,8 @@ with tab1:
         "MAE (VNĐ/kg)": naive_mae,
         "Chênh lệch so với Naive": 0.0,
         "Mức giảm sai số (%)": 0.0,
-        "Thống kê HLN": "–",
-        "p-value gốc (HLN)": "–",
-        "p-value hiệu chỉnh (Holm)": "–",
+        "Thống kê DM": "–",
+        "p-value (DM)": "–",
         "Kết luận kiểm định (α = 0.05)": "Mô hình cơ sở",
     }]
 
@@ -316,18 +257,15 @@ with tab1:
 
         pr = get_pair_row(prov_choice, loss_choice, m_name, "Naive (Random Walk)")
         if pr is not None:
-            hln_str = f"{pr['hln_stat']:+.3f}"
-            p_raw_str = fmt_p_val(pr["hln_p_value"])
-            p_holm_str = fmt_p_val(pr["holm_p_value"])
-            if pr["is_significant_holm"]:
-                sig_lvl = "p < 0.01" if pr["holm_p_value"] < 0.01 else "p < 0.05"
-                verdict = f"Sai số thấp hơn có ý nghĩa ({sig_lvl})" if pr["better_model_statistical"] == m_name else f"Sai số cao hơn ({sig_lvl})"
-            elif pr["hln_p_value"] < 0.05:
-                verdict = "Đạt ở cặp trực tiếp (chưa đạt sau Holm)"
+            dm_str = f"{pr['dm_stat']:+.3f}"
+            p_str = fmt_p_val(pr["p_value"])
+            if pr["is_significant"]:
+                sig_lvl = "p < 0.01" if pr["p_value"] < 0.01 else "p < 0.05"
+                verdict = f"Sai số thấp hơn có ý nghĩa ({sig_lvl})" if pr["dm_stat"] > 0 else f"Sai số cao hơn ({sig_lvl})"
             else:
                 verdict = "Chưa đủ bằng chứng khác biệt (p ≥ 0.05)"
         else:
-            hln_str = p_raw_str = p_holm_str = "–"
+            dm_str = p_str = "–"
             verdict = "–"
 
         t1_rows.append({
@@ -337,9 +275,8 @@ with tab1:
             "MAE (VNĐ/kg)": m_mae,
             "Chênh lệch so với Naive": diff_val,
             "Mức giảm sai số (%)": pct_gain,
-            "Thống kê HLN": hln_str,
-            "p-value gốc (HLN)": p_raw_str,
-            "p-value hiệu chỉnh (Holm)": p_holm_str,
+            "Thống kê DM": dm_str,
+            "p-value (DM)": p_str,
             "Kết luận kiểm định (α = 0.05)": verdict,
         })
 
@@ -376,7 +313,7 @@ with tab1:
     plot_df = t1_df[t1_df["Mô hình"] != "Naive (Random Walk)"].sort_values("Mức giảm sai số (%)", ascending=True).copy()
     plot_df["Nhóm hiển thị"] = np.where(
         plot_df["Mô hình"] == "DeepVARX",
-        "DeepVARX",
+        "DeepVARX (Mô hình đề xuất)",
         plot_df["Nhóm đầu vào"],
     )
     bar_colors = {
@@ -436,11 +373,10 @@ with tab2:
             st.metric("MAE", f"{mae2:,.1f} VNĐ/kg" if pd.notna(mae2) else "–")
 
         with col_center:
-            st.markdown("**Kiểm định Diebold–Mariano (HLN 1997)**")
+            st.markdown("**Kiểm định Diebold–Mariano (DM)**")
             if pr is not None:
-                hln_stat = pr["hln_stat"]
-                raw_p = pr["hln_p_value"]
-                holm_p = pr["holm_p_value"]
+                dm_stat = pr["dm_stat"]
+                p_val = pr["p_value"]
                 n_obs_pair = int(pr["n_observations"])
 
                 val1 = rmse1 if loss_pick == "mse" else mae1
@@ -458,19 +394,13 @@ with tab2:
                     lead_txt = f"**{m2_pick}** thấp hơn **{m1_pick}** {abs(diff_show):,.1f} VNĐ/kg ({pct:.1f}% {loss_label})."
 
                 s_col1, s_col2 = st.columns(2)
-                s_col1.metric("Thống kê HLN", f"{hln_stat:+.3f}", help=f"Phân phối t({n_obs_pair - 1}), T = {n_obs_pair} ngày; HLN > 0 nghĩa là {m1_pick} có sai số thấp hơn.")
-                s_col2.metric("p-value gốc", fmt_p_val(raw_p))
+                s_col1.metric("Thống kê DM", f"{dm_stat:+.3f}", help=f"T = {n_obs_pair} ngày; DM > 0 nghĩa là {m1_pick} có sai số thấp hơn.")
+                s_col2.metric("p-value (2 phía)", fmt_p_val(p_val))
 
-                st.markdown(f"**p-value hiệu chỉnh Holm ({n_pairs_per_group} cặp):** `{fmt_p_val(holm_p)}`")
-
-                if holm_p < 0.05:
-                    st.info(f"{lead_txt}\n\nBác bỏ H₀ ở mức α = 0.05 (cả trực tiếp và sau hiệu chỉnh Holm).")
-                elif raw_p < 0.05 and holm_p < 0.10:
-                    st.info(f"{lead_txt}\n\nCó ý nghĩa ở cặp trực tiếp (p_raw = {fmt_p_val(raw_p)} < 0.05); sau hiệu chỉnh Holm đạt ý nghĩa ở α = 0.10 (p_Holm = {fmt_p_val(holm_p)}).")
-                elif raw_p < 0.05:
-                    st.info(f"{lead_txt}\n\nCó ý nghĩa ở cặp trực tiếp (p_raw = {fmt_p_val(raw_p)} < 0.05), chưa đạt sau hiệu chỉnh Holm (p_Holm = {fmt_p_val(holm_p)} ≥ 0.10).")
+                if p_val < 0.05:
+                    st.info(f"{lead_txt}\n\nBác bỏ H₀ ở mức α = 0.05 (p = {fmt_p_val(p_val)} < 0.05).")
                 else:
-                    st.info(f"{lead_txt}\n\nChưa đủ bằng chứng bác bỏ H₀ ở mức α = 0.05 (p_raw = {fmt_p_val(raw_p)} ≥ 0.05).")
+                    st.info(f"{lead_txt}\n\nChưa đủ bằng chứng bác bỏ H₀ ở mức α = 0.05 (p = {fmt_p_val(p_val)} ≥ 0.05).")
             else:
                 st.info("Chưa có dữ liệu kiểm định cho cặp mô hình này.")
 
@@ -492,14 +422,12 @@ with tab2:
 
 # =============================================================================== TAB 3
 with tab3:
-    st.subheader("3. Ma trận So sánh các Cặp Mô hình")
-    st.caption("Tam giác dưới: thống kê HLN (hàng trừ cột; dương = hàng tốt hơn cột) · Tam giác trên: p-value (* p < 0.10, ** p < 0.05, *** p < 0.01).")
+    st.subheader("3. Ma trận So sánh các Cặp Mô hình theo Tỉnh")
+    st.caption("Tam giác dưới: thống kê DM (hàng trừ cột; dương = hàng tốt hơn cột) · Tam giác trên: p-value DM (* p < 0.10, ** p < 0.05, *** p < 0.01).")
 
-    m3_col1, m3_col2, m3_col3 = st.columns([2, 2, 3])
+    m3_col1, m3_col2 = st.columns(2)
     t3_prov = m3_col1.selectbox("Khu vực", avail_provinces, key="tab3_prov")
     t3_loss = m3_col2.selectbox("Hàm mất mát", ["mse", "mae"], key="tab3_loss")
-    p_type_choice = m3_col3.radio("Tam giác trên", ["p-value hiệu chỉnh (Holm)", "p-value gốc (HLN)"], horizontal=True)
-    is_holm = p_type_choice.startswith("p-value hiệu chỉnh")
 
     mat_models = list(models_avail)
     mat_stat = pd.DataFrame(index=mat_models, columns=mat_models, data="")
@@ -513,9 +441,9 @@ with tab3:
             else:
                 pair = get_pair_row(t3_prov, t3_loss, ma, mb)
                 if pair is not None:
-                    use_p = pair["holm_p_value"] if is_holm else pair["hln_p_value"]
+                    use_p = pair["p_value"]
                     if i > j:
-                        mat_stat.loc[ma, mb] = f"{pair['hln_stat']:+.2f}"
+                        mat_stat.loc[ma, mb] = f"{pair['dm_stat']:+.2f}"
                         mat_p_num.loc[ma, mb] = use_p
                     else:
                         star = " ***" if use_p < 0.01 else (" **" if use_p < 0.05 else (" *" if use_p < 0.1 else ""))
@@ -531,7 +459,6 @@ with tab3:
         return styles
 
     st.dataframe(mat_stat.style.apply(_hl_mat_deepvarx, axis=None), width="stretch")
-    p_label_str = "p-value hiệu chỉnh Holm" if is_holm else "p-value gốc (HLN)"
 
     fig_heatmap = px.imshow(
         mat_p_num.values,
@@ -539,85 +466,54 @@ with tab3:
         y=mat_models,
         color_continuous_scale="Blues_r",
         labels=dict(x="Mô hình B", y="Mô hình A", color="p-value"),
-        title=f"Bản đồ nhiệt {p_label_str} ({t3_prov})",
+        title=f"Bản đồ nhiệt p-value Diebold–Mariano ({t3_prov})",
     )
     fig_heatmap.update_layout(height=420, margin=dict(t=48, b=60))
     st.plotly_chart(fig_heatmap, width="stretch")
 
 # =============================================================================== TAB 4
 with tab4:
-    st.subheader("4. Kiểm định Mô hình Lồng nhau (Clark–West)")
-    st.caption("Đánh giá cải thiện sai số bình phương (MSE) cho các cặp lồng nhau (VAR → VARX, Naive → các mô hình). Cặp không lồng nhau như DeepVAR vs DeepVARX được kiểm định bằng DM–HLN và Holm–Bonferroni ở các tab trên.")
+    st.subheader("4. Đối chứng Kiểm soát đa Seed (Tầng 2)")
+    t2_dm_path = Path("grid_search_export/tier2_controlled_dm_per_seed.csv")
+    if t2_dm_path.exists():
+        st.caption(
+            "Mỗi seed phản ánh một quỹ đạo khởi tạo trọng số ngẫu nhiên (42, 123, 456, 789, 2024); "
+            "bảng dưới tổng hợp kết quả kiểm định DM theo từng cặp seed × tỉnh (DM > 0 nghĩa là mô hình đề xuất có tổn thất thấp hơn)."
+        )
+        t2_dm = pd.read_csv(t2_dm_path)
+        pairs_t2 = t2_dm["pair"].unique().tolist()
+        f1, f2 = st.columns([3, 1])
+        pick_pair = f1.selectbox("Cặp đối chứng (Tầng 2)", pairs_t2, key="t2_dm_pair")
+        pick_loss = f2.selectbox("Hàm mất mát", ["mse", "mae"], key="t2_dm_loss")
 
-    t4_prov = st.selectbox("Khu vực", avail_provinces, key="tab4_prov")
+        cons_rows = []
+        for p_name in pairs_t2:
+            sub_c = t2_dm[(t2_dm["pair"] == p_name) & (t2_dm["loss"] == pick_loss)]
+            target_win = p_name.split(" vs ")[-1]
+            n_tot = len(sub_c)
+            n_win = int((sub_c["better"] == target_win).sum())
+            n_sig = int(((sub_c["better"] == target_win) & (sub_c["sig_05"] == True)).sum())
+            cons_rows.append({
+                "Cặp đối chứng": p_name,
+                "Mục đích kiểm chứng": sub_c["purpose"].iloc[0] if not sub_c.empty else "",
+                f"Số lượt {target_win} tốt hơn": f"{n_win}/{n_tot}",
+                "Có ý nghĩa (p < 0.05)": f"{n_sig}/{n_tot}",
+            })
+        st.dataframe(pd.DataFrame(cons_rows), width="stretch", hide_index=True)
 
-    nested_sub = dm_df[
-        (dm_df["is_nested"] == True) &
-        (dm_df["province"] == t4_prov) &
-        (dm_df["loss_function"] == "mse")
-    ].copy()
-
-    if not nested_sub.empty:
-        nested_df = pd.DataFrame({
-            "Mô hình cơ sở": nested_sub["nested_restricted_model"],
-            "Mô hình mở rộng": nested_sub["nested_unrestricted_model"],
-            "Thống kê Clark–West": nested_sub["clark_west_stat"],
-            "p-value (1 phía)": nested_sub["clark_west_p_value"].apply(fmt_p_val),
-            "Kết luận": nested_sub["clark_west_p_value"].apply(
-                lambda p: "Cải thiện có ý nghĩa (p < 0.01)" if p < 0.01 else ("Cải thiện có ý nghĩa (p < 0.05)" if p < 0.05 else "Chưa có ý nghĩa thống kê")
-            ),
-        })
-        def _hl_cw_deepvarx(row):
-            if "DeepVARX" in str(row["Mô hình mở rộng"]):
-                return ["background-color: #eaf2fb; font-weight: 600"] * len(row)
-            return [""] * len(row)
-
+        sub_show = t2_dm[(t2_dm["pair"] == pick_pair) & (t2_dm["loss"] == pick_loss)].copy()
+        stat_col = "dm_stat" if "dm_stat" in sub_show.columns else "hln_stat"
+        sub_show["p_fmt"] = sub_show["p_value"].apply(fmt_p_val)
         st.dataframe(
-            nested_df.style.apply(_hl_cw_deepvarx, axis=1).format({"Thống kê Clark–West": "{:+.3f}"}),
+            sub_show[["seed", "province", stat_col, "p_fmt", "better", "sig_05"]].rename(columns={
+                "seed": "Seed", "province": "Tỉnh", stat_col: "DM", "p_fmt": "p-value (DM)",
+                "better": "Mô hình tốt hơn", "sig_05": "Ý nghĩa (p < 0.05)",
+            }).style.format({"DM": "{:+.3f}"}),
             width="stretch",
             hide_index=True,
         )
     else:
-        st.info("Chưa có cặp mô hình lồng nhau phù hợp để kiểm định (cần tối thiểu cặp Naive hoặc VAR/VARX).")
-
-    t2_dm_path = Path("grid_search_export/tier2_controlled_dm_per_seed.csv")
-    if t2_dm_path.exists():
-        with st.expander("Tầng 2 · Kiểm định DM từng Seed trong Đối chứng Kiểm soát (không lấy trung bình p-value)", expanded=False):
-            st.caption(
-                "Mỗi seed phản ánh một quỹ đạo tối ưu ngẫu nhiên; bảng dưới báo cáo thống kê HLN và p-value riêng cho từng seed × tỉnh "
-                "(quy ước HLN > 0 là mô hình mở rộng/đề xuất có tổn thất thấp hơn) và tổng hợp tính nhất quán dấu qua 5 seeds (42, 123, 456, 789, 2024)."
-            )
-            t2_dm = pd.read_csv(t2_dm_path)
-            pairs_t2 = t2_dm["pair"].unique().tolist()
-            f1, f2 = st.columns([3, 1])
-            pick_pair = f1.selectbox("Cặp đối chứng (Tầng 2)", pairs_t2, key="t2_dm_pair")
-            pick_loss = f2.selectbox("Hàm mất mát", ["mse", "mae"], key="t2_dm_loss")
-
-            cons_rows = []
-            for p_name in pairs_t2:
-                sub_c = t2_dm[(t2_dm["pair"] == p_name) & (t2_dm["loss"] == pick_loss)]
-                target_win = p_name.split(" vs ")[-1]
-                n_tot = len(sub_c)
-                n_win = int((sub_c["better"] == target_win).sum())
-                n_sig = int(((sub_c["better"] == target_win) & (sub_c["sig_05"] == True)).sum())
-                cons_rows.append({
-                    "Cặp đối chứng": p_name,
-                    "Mục đích kiểm chứng": sub_c["purpose"].iloc[0] if not sub_c.empty else "",
-                    f"Số lượt {target_win} tốt hơn": f"{n_win}/{n_tot}",
-                    "Có ý nghĩa (p < 0.05)": f"{n_sig}/{n_tot}",
-                })
-            st.dataframe(pd.DataFrame(cons_rows), width="stretch", hide_index=True)
-
-            sub_show = t2_dm[(t2_dm["pair"] == pick_pair) & (t2_dm["loss"] == pick_loss)].copy()
-            sub_show["p_fmt"] = sub_show["p_value"].apply(fmt_p_val)
-            st.dataframe(
-                sub_show[["seed", "province", "hln_stat", "p_fmt", "better", "sig_05"]].rename(columns={
-                    "seed": "Seed", "province": "Tỉnh", "hln_stat": "HLN", "p_fmt": "p-value (HLN)",
-                    "better": "Mô hình tốt hơn", "sig_05": "Ý nghĩa (p < 0.05)",
-                }).style.format({"HLN": "{:+.3f}"}),
-                width="stretch",
-                hide_index=True,
-            )
+        st.info("Chưa có dữ liệu đối chứng đa seed Tầng 2.")
 
 # =============================================================================== TAB 5
 with tab5:
