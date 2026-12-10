@@ -175,7 +175,7 @@ with st.expander("Cơ sở khoa học và tiêu chí chọn biến", expanded=Fa
         Một biến ngoại sinh $X$ (đã qua lọc khuyết thiếu, biến ít biến động $\\Delta=0 \\ge 95\\%$, trùng biến mức–lợi suất và đa cộng tuyến $\\text{VIF}$) được lựa chọn dựa trên sự kết hợp của hai luồng đánh giá trên tập Train/Validation:
         1. **Luồng 1 — Phân tích Tuyến tính & Tương quan:** Đánh giá tương quan **Pearson**, **Spearman** và kiểm định nhân quả **Granger Causality** trên đa số tỉnh mục tiêu ($\\ge \\lceil K/2 \\rceil$ tỉnh ở $\\alpha = 0.05$) nhằm tránh phụ thuộc vào nhiễu cục bộ.
         2. **Luồng 2 — Đánh giá Phi tuyến (XGBoost Feature Importance):** Huấn luyện mô hình XGBRegressor trên tập Train/Validation nội bộ (80/20, không chạm tập Test). Khi mô hình đạt $R^2_{\\text{val}} \\ge 0.10$, các biến thuộc **nhóm Top 4 theo XGBoost Gain** (hạng $\\le 4$) được lựa chọn để không bỏ sót các yếu tố tỷ giá, mùa vụ có đóng góp phi tuyến.
-        3. **Nguyên tắc đối chiếu công bằng:** Tất cả mô hình có biến ngoại sinh (`VARX`, `LSTM`, `DeepVARX`) sử dụng chung tập biến $X$ đã chốt.
+        3. **Nguyên tắc đối chiếu công bằng (Simple Return):** Tất cả sáu mô hình sử dụng đồng nhất chuỗi biến đổi Simple Return $r_{t,k} = (P_{t,k}-P_{t-1,k})/P_{t-1,k}$. Nhóm nội sinh (`VAR`, `LSTM`, `DeepVAR`) chỉ dùng $Y$; nhóm có ngoại sinh (`VARX`, `DeepVARX`, `DeepVARX_ImpNoise`) dùng chung $Y + X$ đã chốt.
         """
     )
 
@@ -328,7 +328,7 @@ else:
 st.divider()
 base_model = "VAR"
 new_end = train_end
-st.caption(f"Cấu hình mặc định áp dụng: **70% TRAIN** (59.5% Train + 10.5% Validation, đến {new_end:%d/%m/%Y}) / **30% TEST** · Mô hình tuyến tính nền: **VAR / VARX (sai phân chọn lọc)**.")
+st.caption(f"Cấu hình áp dụng: **Train đến {new_end:%d/%m/%Y}** / **Historical Test sau {new_end:%d/%m/%Y}** · Biểu diễn đồng nhất: **Simple Return** (`VAR`/`LSTM`/`DeepVAR` dùng {len(chosen_endog)} biến Y; `VARX`/`DeepVARX`/`DeepVARX_ImpNoise` dùng {len(chosen_endog)} biến Y + {len(chosen_x)} biến X).")
 clicked = st.button("Xác nhận bộ biến & Tạo dữ liệu huấn luyện", type="primary", use_container_width=True,
                     disabled=not chosen_endog)
 

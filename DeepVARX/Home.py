@@ -20,10 +20,11 @@ def _render_home() -> None:
 
     st.subheader("Giới thiệu đề tài")
     st.markdown(
-        "Hệ thống hỗ trợ tiền xử lý, kiểm định kinh tế lượng và đánh giá thực nghiệm các mô hình dự báo "
-        "đa biến giá thu mua cà phê tại Việt Nam. Các biến nội sinh và ngoại sinh được kiểm định tính phù hợp "
-        "trên tập huấn luyện trước khi đưa vào cùng một cấu hình đầu vào cho nhóm mô hình tuyến tính "
-        "(**VAR**, **VARX**) và học sâu (**LSTM**, **DeepVAR**, **DeepVARX**) để đối chiếu công bằng."
+        "Hệ thống hỗ trợ tiền xử lý nhân quả, kiểm định kinh tế lượng và đánh giá thực nghiệm sáu cấu hình mô hình chính thức "
+        "theo biểu diễn **Simple Return** cho bốn tỉnh Tây Nguyên trên cùng 3.556 ô lợi suất thực quan sát (1.083 ngày kiểm thử): "
+        "nhóm tuyến tính (**VAR(2)**, **VARX(4,2)** với Masked OLS), mạng điểm (**LSTM** với Masked MSE), và nhóm học sâu xác suất đa biến "
+        "(**DeepVAR**, **DeepVARX**, và **DeepVARX_ImpNoise** trên kiến trúc **GaussianVecLSTM + Faithful** tách gradient MSE và Low-Rank Joint NLL, "
+        "khóa bậc trễ và số epoch qua 5-Fold RO-CV trên tập Train, tổng hợp hỗn hợp 5 seeds nguyên bản)."
     )
 
     st.subheader("Quy trình hệ thống")
@@ -32,10 +33,10 @@ def _render_home() -> None:
         ("1. Dữ liệu", "Kiểm tra khuyết thiếu, nội suy chống rò rỉ và lọc đa cộng tuyến."),
         ("2. Tuyến tính", "Kiểm định tính dừng ADF/KPSS, tương quan Pearson/Spearman và Granger Causality."),
         ("3. Phi tuyến", "Đánh giá đóng góp phi tuyến của các biến ngoại sinh bằng XGBoost Feature Importance."),
-        ("4. Tổng hợp dữ liệu", "Lọc biến đạt kiểm định (Luồng 1 & 2) và chuẩn bị dữ liệu A/B/C."),
-        ("5. Mô hình", "Cấu hình siêu tham số và huấn luyện 5 mô hình dự báo."),
-        ("6. Báo cáo", "Đánh giá chỉ số sai số, đường dự báo và chẩn đoán phần dư."),
-        ("7. Kiểm định DM", "Kiểm định thống kê Diebold–Mariano theo từng tỉnh cho các mô hình."),
+        ("4. Tổng hợp dữ liệu", "Chốt 4 biến nội sinh (Y) + 6 biến ngoại sinh (X) và biểu diễn Simple Return đồng nhất."),
+        ("5. Mô hình", "Cấu hình khóa từ 5-Fold RO-CV và huấn luyện 6 mô hình Simple Return."),
+        ("6. Báo cáo", "Đánh giá dự báo điểm, dự báo xác suất (Joint NLL, Energy Score, PI 90%) và phân tích theo năm."),
+        ("7. Kiểm định DM", "Kiểm định thống kê Diebold–Mariano (HAC + HLN) so sánh các mô hình."),
     ]
     for col, (t, body) in zip(c, cards):
         with col:

@@ -1,37 +1,36 @@
 import importlib
 import json
-import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 import modules.data_utils
+import modules.dispatcher
 import modules.model_specs
-import modules.models.baseline_varx
-import modules.models.deepvar
-import modules.models.deepvarx
-import modules.models.lstm_attention
+import modules.result_manager
+import modules.simple_return_runner
+
 importlib.reload(modules.data_utils)
 importlib.reload(modules.model_specs)
-importlib.reload(modules.models.baseline_varx)
-importlib.reload(modules.models.deepvar)
-importlib.reload(modules.models.deepvarx)
-importlib.reload(modules.models.lstm_attention)
+importlib.reload(modules.result_manager)
+importlib.reload(modules.simple_return_runner)
 
-from modules.data_utils import compute_d_map, difference, metrics, selective_difference
 from modules.model_specs import ORDER, PROFILES, allocation
-from modules.models.baseline_varx import run_local_pkg, run_wide_pkg, select_order
-from modules.models.deepvar import DeepVAR, DeepVARConfig
+from modules.simple_return_runner import (
+    DEFAULT_SEEDS,
+    is_canonical_selection,
+    run_official_model_simple_return,
+)
 from modules.ui import require, setup_page
-import modules.dispatcher
 
 setup_page("5 · Đặc tả mô hình & Huấn luyện")
 st.title("Trang 5 · Đặc tả mô hình & Huấn luyện")
 
 BEST_HP_PATH = Path("data/processed/best_hyperparams.json")
-GS_CSV_PATH = Path("grid_search_export/grid_search_validated.csv")
+RESULTS_DIR = Path("data/results")
 
 
 def _try_auto_load_processed():
@@ -52,20 +51,19 @@ def _try_auto_load_processed():
 
 def _try_auto_load_results():
     if not st.session_state.get("results"):
-        from modules.result_manager import load_all_saved_results
-        loaded = load_all_saved_results()
+        loaded = modules.result_manager.load_all_saved_results()
         if loaded:
             st.session_state["results"] = loaded
 
 
-def _load_validated_hps() -> dict | None:
+def _load_validated_hps() -> dict:
     if BEST_HP_PATH.exists():
         try:
             with open(BEST_HP_PATH, "r", encoding="utf-8") as fp:
                 return json.load(fp)
         except Exception:
-            return None
-    return None
+            return {}
+    return {}
 
 
 _try_auto_load_processed()
@@ -75,9 +73,8 @@ require(["packages", "pkg_meta", "base_set", "ext_set"],
         "Cần hoàn tất Trang 1–4 trước khi huấn luyện.")
 
 pk, meta = st.session_state["packages"], st.session_state["pkg_meta"]
-is_wide = meta.get("mode") == "wide"
-target, date_col, entity_col = meta["target"], meta["date_col"], meta["entity_col"]
-ents, d, train_end = meta["entities"], meta["d"], meta["train_end"]
+target, date_col = meta["target"], meta["date_col"]
+train_end = meta["train_end"]
 base_set, ext_set = meta["base"], meta["ext"]
 endog_list = meta.get("endog_cols") or [target]
 endog_labels = meta.get("endog_labels") or {c: c for c in endog_list}
@@ -88,12 +85,18 @@ try:
 except ImportError:
     TORCH_OK = False
 
-best_bundle = _load_validated_hps() or {}
+best_bundle = _load_validated_hps()
 best_models = best_bundle.get("models", {})
+seeds_official = best_bundle.get("seeds", DEFAULT_SEEDS)
+l_max_official = int(best_bundle.get("l_max", 20))
 
-name = st.selectbox("Chọn mô hình", ORDER, format_func=lambda m: PROFILES[m]["title"])
-prof, alloc = PROFILES[name], allocation(name, base_set, ext_set, endog_cols=endog_list, mode=meta.get("mode", "panel"))
+name = st.selectbox("Chọn mô hình", ORDER)
+prof, alloc = PROFILES[name], allocation(name, base_set, ext_set, endog_cols=endog_list, mode="wide")
 is_linear = prof["family"] == "linear"
+exog_selected = [c for c in (ext_set or base_set) if c not in endog_list]
+exog_effective = exog_selected if name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") else []
+is_canon = is_canonical_selection(name, endog_list, exog_effective, train_end)
+rank_eff = 0 if len(endog_list) <= 1 else min(int(best_models.get(name, {}).get("rank", 2)), len(endog_list))
 
 # =============================================================================== KHỐI 1
 with st.expander("Thông tin kiến trúc", expanded=False):
@@ -109,186 +112,185 @@ with st.expander("Thông tin kiến trúc", expanded=False):
     with b:
         st.markdown("**Nhược điểm**")
         st.markdown("\n".join(f"- {x}" for x in prof["cons"]))
-        st.markdown("**Dữ liệu đầu vào**")
+        st.markdown("**Dữ liệu đầu vào (Simple Return)**")
         st.write(alloc["label"])
         feats_info = [f"{endog_labels.get(f, f)} (Y)" for f in endog_list]
         exog_info = [f + " (X)" for f in alloc["feats"] if f not in endog_list]
-        scope_desc = (
-            f"Đa tỉnh đồng thời ({len(endog_list)} tỉnh nội sinh)"
-            if alloc["scope"] == "wide" else
-            ("Huấn luyện riêng từng tỉnh" if alloc["scope"] == "local" else "Huấn luyện toàn cục trên toàn panel")
-        )
-        st.caption(scope_desc + " · Biến: " + ", ".join(feats_info + exog_info))
+        st.caption(f"Đa tỉnh đồng thời ({len(endog_list)} tỉnh) · Biến: " + ", ".join(feats_info + exog_info))
     st.caption(f"Cơ chế ước lượng: {prof['impl']}")
 
-# =============================================================================== KHỐI 2 (Siêu tham số đã chốt cứng)
-st.subheader("Cấu hình siêu tham số")
+# =============================================================================== KHỐI 2 (Siêu tham số khóa RO-CV hoặc Chế độ Linh hoạt)
 hp_locked = best_models.get(name, {})
-hp = {}
-levels_in = alloc["pkg"] == "A" and meta["A_mode"] == "levels"
+hp = dict(hp_locked)
+if is_canon:
+    st.subheader("Cấu hình siêu tham số (Đã khóa từ 5-Fold RO-CV)")
+else:
+    st.subheader("Cấu hình siêu tham số (Chế độ Linh hoạt · Tự động thích ứng)")
+    st.info(
+        f"Lựa chọn hiện tại khác bộ chuẩn (`{len(endog_list)}Y` + `{len(exog_selected)}X`, `train_end={pd.Timestamp(train_end).date()}`). "
+        "Hệ thống tự động chạy trên dữ liệu từ Trang 1–4: `VAR`/`VARX` tự chọn bậc bằng **5-Fold RO-CV** trên tập Train; "
+        "các mô hình học sâu dùng **Validation Early-Stopping** (`val_frac=15%`, `max_epochs=60`, `patience=12`) "
+        f"và tự điều chỉnh `rank_eff={rank_eff}` theo số biến Y."
+    )
 
 if is_linear:
     exog_actual = [f for f in alloc["feats"] if f not in endog_list]
     has_x = bool(exog_actual)
-    pkg_df = pk[alloc["pkg"]]
-    groups = None if is_wide else dict(tuple(pkg_df.groupby(entity_col, observed=True)))
+    p_fixed = int(hp_locked.get("p", 2 if name == "VAR" else 4))
+    q_fixed = int(hp_locked.get("q", 0 if not has_x else 2)) if has_x else 0
+    trend_fixed = str(hp_locked.get("trend", "c"))
 
-    def order_for(g, crit_, mp, mq):
-        cols = endog_list + exog_actual
-        g = g.sort_values(date_col)
-        is_tr = g["split"].to_numpy() == "train"
-        if levels_in:
-            eff_map = meta.get("d_map") or compute_d_map(g.loc[is_tr], cols, max_d=d)
-            dd_df, off = selective_difference(g[cols], eff_map, default_d=d)
-            dd = dd_df.to_numpy(float)
-        else:
-            dd, off = g[cols].to_numpy(float), 0
-        rows_end = int((g["split"].to_numpy()[off:] == "train").sum())
-        return select_order(dd[:, :len(endog_list)], dd[:, len(endog_list):] if has_x else None,
-                            rows_end, int(mp), int(mq), crit_)
-
-    p_fixed = int(hp_locked.get("p", 2))
-    q_fixed = int(hp_locked.get("q", 1 if has_x else 0)) if has_x else 0
-    shrink_fixed = float(hp_locked.get("shrinkage", 1.0))
-
-    st.caption("Bậc trễ (p, q) cố định theo tiêu chí BIC (Schwarz, 1978) trên chuỗi sai phân chọn lọc tập TRAIN. Ước lượng OLS chuẩn (shrinkage γ = 1.0).")
-    q1, q2, q3 = st.columns(3)
-    hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 10, value=p_fixed, disabled=True, key=f"locked_p_{name}"))
-    hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}"))
-    q3.number_input("Hệ số co cụm (Shrinkage γ)", 0.1, 1.0, value=shrink_fixed, disabled=True, key=f"locked_sh_{name}")
-    hp["shrinkage"] = shrink_fixed
-    hp["alpha"] = None
-    hp["per_prov"] = False
-    hp["ect"] = 0
-
-    with st.expander("Bảng đối chiếu bậc trễ theo BIC trên TRAIN", expanded=False):
-        if is_wide:
-            grid_bic, _ = order_for(pkg_df, "BIC", 6, 4 if has_x else 0)
-            st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
-        else:
-            proxy = st.session_state.get("proxy_province") or ents[0]
-            grid_bic, _ = order_for(groups[proxy if proxy in groups else ents[0]], "BIC", 6, 4 if has_x else 0)
-            st.dataframe(grid_bic.head(6).style.format({"BIC": "{:,.1f}"}), width="stretch", hide_index=True)
+    if is_canon:
+        st.caption(
+            f"Biểu diễn đồng nhất: **Simple Return** · Cấu hình thắng **5-Fold Expanding-Window RO-CV** "
+            f"trên tập Train (≤ 2022-09-06): `{hp_locked.get('config_id', f'P{p_fixed}')}` · Masked OLS."
+        )
+        q1, q2, q3 = st.columns(3)
+        hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 20, value=p_fixed, disabled=True, key=f"locked_p_{name}"))
+        hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}"))
+        q3.text_input("Trend / Chế độ trễ X", value=f"trend='{trend_fixed}' · past_only" if has_x else f"trend='{trend_fixed}'", disabled=True, key=f"locked_tr_{name}")
+    else:
+        st.caption(
+            f"Biểu diễn đồng nhất: **Simple Return** · Bậc trễ cho `{len(endog_list)}Y"
+            + (f" + {len(exog_actual)}X" if has_x else "")
+            + "` sẽ được **tự động chọn qua 5-Fold RO-CV** trên tập Train khi bấm Huấn luyện · Masked OLS."
+        )
+        q1, q2, q3 = st.columns(3)
+        q1.text_input("Bậc trễ p (của Y)", value="Tự động chọn (5-Fold RO-CV)", disabled=True, key=f"dyn_p_{name}")
+        q2.text_input("Bậc trễ q (của X)", value="Tự động chọn (q ≥ 1)" if has_x else "0 (Không dùng X)", disabled=True, key=f"dyn_q_{name}")
+        q3.text_input("Trend / Chế độ trễ X", value=f"trend='{trend_fixed}' · past_only" if has_x else f"trend='{trend_fixed}'", disabled=True, key=f"dyn_tr_{name}")
 else:
-    seq_fixed = int(hp_locked.get("seq_len", 5))
-    hidden_fixed = int(hp_locked.get("hidden", 32))
+    seq_fixed = int(hp_locked.get("seq_len", 20))
+    hidden_fixed = int(hp_locked.get("hidden", 16 if name == "LSTM" else 32))
     lr_fixed = float(hp_locked.get("lr", 1e-3))
     batch_fixed = int(hp_locked.get("batch", 32))
-    epochs_fixed = int(hp_locked.get("epochs", 30))
-    patience_fixed = int(hp_locked.get("patience", 10))
-    early_fixed = bool(hp_locked.get("early", True))
+    epochs_display = int(hp_locked.get("epochs", 10)) if is_canon else int(hp_locked.get("dynamic_max_epochs", 60))
+    rank_fixed = rank_eff
+    dropout_fixed = float(hp_locked.get("dropout", 0.0 if name == "LSTM" else 0.1))
+    use_imp = bool(hp_locked.get("use_imp_noise", name == "DeepVARX_ImpNoise"))
+    hp["rank"] = rank_fixed
 
-    st.caption(
-        f"Siêu tham số cố định từ quy trình tối ưu Train/Validation: `seq_len* = {seq_fixed}` "
-        "(chốt từ Validation của LSTM) và Grid Search chọn theo `val_rmse` nhỏ nhất (Zero Test Leakage)."
-    )
+    if is_canon:
+        st.caption(
+            f"Biểu diễn đồng nhất: **Simple Return nhân quả** · Cấu hình khóa từ **5-Fold RO-CV** "
+            f"(`{hp_locked.get('config_id', f'L{seq_fixed}_H{hidden_fixed}')}`) · "
+            f"Huấn luyện trên **Full Train (≤ 2022-09-06)** với **{epochs_display} epochs cố định**, `constant_lr=True`, "
+            f"tổng hợp **5 seeds** `{seeds_official}` (raw equal-weight mixture)."
+        )
+    else:
+        st.caption(
+            f"Biểu diễn đồng nhất: **Simple Return nhân quả** · Chế độ **Linh hoạt** (`{len(endog_list)}Y` + `{len(exog_effective)}X`): "
+            f"huấn luyện trên **Sub-train / Val (85%/15%)** với tối đa **{epochs_display} epochs**, `EarlyStopping(patience=12)`, `ReduceLROnPlateau`, "
+            f"tổng hợp **5 seeds** `{seeds_official}`."
+        )
 
     c1, c2, c3, c4 = st.columns(4)
-    hp["seq_len"] = int(c1.number_input("Độ dài chuỗi (seq_len*)", 1, 60, value=seq_fixed, disabled=True, key=f"locked_sl_{name}"))
-    hp["hidden"] = int(c2.number_input("Hidden Size", 8, 256, value=hidden_fixed, disabled=True, key=f"locked_hs_{name}"))
-    hp["lr"] = float(c3.text_input("Learning Rate", value=f"{lr_fixed:g}", disabled=True, key=f"locked_lr_{name}"))
+    hp["seq_len"] = int(c1.number_input("Độ dài cửa sổ (L)", 1, 60, value=seq_fixed, disabled=True, key=f"locked_sl_{name}"))
+    hp["hidden"] = int(c2.number_input("Hidden Size (H)", 8, 256, value=hidden_fixed, disabled=True, key=f"locked_hs_{name}"))
+    lr_label = "Learning Rate (AdamW · Constant)" if is_canon else "Learning Rate (AdamW · Plateau)"
+    hp["lr"] = float(c3.text_input(lr_label, value=f"{lr_fixed:g}", disabled=True, key=f"locked_lr_{name}"))
     hp["batch"] = int(c4.number_input("Batch Size", 8, 256, value=batch_fixed, disabled=True, key=f"locked_bs_{name}"))
 
-    if name == "DeepVAR":
-        cov_fixed = str(hp_locked.get("cov_type", "low_rank"))
-        rank_fixed = int(hp_locked.get("rank", 2))
-        e1, e2, e3, e4 = st.columns(4)
-        hp["layers"] = int(e1.number_input("Số lớp LSTM", 1, 4, value=int(hp_locked.get("layers", 1)), disabled=True, key=f"locked_ly_{name}"))
-        hp["epochs"] = int(e2.number_input("Max Epochs", 5, 500, value=epochs_fixed, disabled=True, key=f"locked_ep_{name}"))
-        hp["early"] = bool(e3.checkbox("Early Stopping", value=early_fixed, disabled=True, key=f"locked_es_{name}"))
-        hp["patience"] = int(e4.number_input("Patience", 2, 100, value=patience_fixed, disabled=True, key=f"locked_pa_{name}"))
-
-        d1, d2, d3 = st.columns(3)
-        d1.text_input("Hàm mất mát", value="Gaussian NLL", disabled=True, key=f"locked_loss_{name}")
-        d2.text_input("Hiệp phương sai Σ_t", value="Low-Rank + Diag" if cov_fixed == "low_rank" else "Diagonal", disabled=True, key=f"locked_cov_{name}")
-        d3.number_input("Rank nhân tố (V_t)", 1, 8, value=rank_fixed, disabled=True, key=f"locked_rk_{name}")
-
-        hp["emb"] = 0
-        hp["loss_type"] = "gaussian_nll"
-        hp["cov_type"] = cov_fixed
-        hp["rank"] = rank_fixed
-        hp["huber_beta"] = 1.0
-        hp["dir_weight"] = 0.0
-        hp["use_residual"] = False
-        hp["use_attention"] = False
+    e1, e2, e3, e4 = st.columns(4)
+    hp["layers"] = int(e1.number_input("Số tầng LSTM", 1, 4, value=int(hp_locked.get("layers", 1)), disabled=True, key=f"locked_ly_{name}"))
+    ep_label = "Epochs cố định (RO-CV)" if is_canon else "Max Epochs (Early-Stopping)"
+    ep_val = int(e2.number_input(ep_label, 1, 200, value=epochs_display, disabled=True, key=f"locked_ep_{name}_{is_canon}"))
+    if is_canon:
+        hp["epochs"] = ep_val
     else:
-        layers_fixed = int(hp_locked.get("layers", 1))
-        ltype_fixed = str(hp_locked.get("loss_type", "huber"))
-        hbeta_fixed = float(hp_locked.get("huber_beta", 1.0))
-        dw_fixed = float(hp_locked.get("dir_weight", 0.0))
-        res_fixed = bool(hp_locked.get("use_residual", True))
-        att_fixed = bool(hp_locked.get("use_attention", False))
+        hp["dynamic_max_epochs"] = ep_val
+    if name == "LSTM":
+        e3.text_input("Hàm mất mát", value="Masked MSE", disabled=True, key=f"locked_loss_{name}")
+        e4.text_input("Kiến trúc", value=f"Standard LSTM · Dropout={dropout_fixed:g}", disabled=True, key=f"locked_ext_{name}")
+    elif use_imp:
+        e3.text_input("Hàm mất mát", value="Faithful ImpNoise (InvVar MSE + (D + σ²_imp) NLL)", disabled=True, key=f"locked_obj_{name}")
+        e4.number_input("Low-Rank Covariance (r)", 0, 8, value=rank_fixed, disabled=True, key=f"locked_rk_{name}_{rank_fixed}")
+    else:
+        e3.text_input("Hàm mất mát", value="Faithful (Masked MSE + Low-Rank NLL)", disabled=True, key=f"locked_obj_{name}")
+        e4.number_input("Low-Rank Covariance (r)", 0, 8, value=rank_fixed, disabled=True, key=f"locked_rk_{name}_{rank_fixed}")
 
-        e1, e2, e3, e4 = st.columns(4)
-        hp["layers"] = int(e1.number_input("Số lớp LSTM", 1, 4, value=layers_fixed, disabled=True, key=f"locked_ly_{name}"))
-        hp["epochs"] = int(e2.number_input("Max Epochs", 5, 500, value=epochs_fixed, disabled=True, key=f"locked_ep_{name}"))
-        hp["early"] = bool(e3.checkbox("Early Stopping", value=early_fixed, disabled=True, key=f"locked_es_{name}"))
-        hp["patience"] = int(e4.number_input("Patience", 2, 100, value=patience_fixed, disabled=True, key=f"locked_pa_{name}"))
-        hp["emb"] = 0 if is_wide else 4
-
-        d1, d2, d3 = st.columns(3)
-        loss_lbl = "Huber (beta=1.0)" if ltype_fixed == "huber" else "MSE"
-        d1.text_input("Hàm mất mát", value=loss_lbl, disabled=True, key=f"locked_loss_{name}")
-        hp["loss_type"] = ltype_fixed
-        hp["huber_beta"] = hbeta_fixed
-        hp["dir_weight"] = float(d2.number_input("Direction Penalty λ", 0.0, 0.5, value=dw_fixed, disabled=True, key=f"locked_dw_{name}"))
-        hp["use_residual"] = bool(d3.checkbox("Residual Learning", value=res_fixed, disabled=True, key=f"locked_res_{name}"))
-        hp["use_attention"] = bool(st.checkbox("Temporal Attention", value=att_fixed, disabled=True, key=f"locked_att_{name}")) if name == "LSTM" else False
-
-    with st.expander("Bằng chứng tối ưu siêu tham số trên Validation (Grid Search)", expanded=False):
-        seq_hist = best_bundle.get("seq_len_search")
-        if seq_hist:
-            st.markdown("**Bước 1 — Quét độ dài chuỗi `seq_len*` trên Validation bằng LSTM**")
-            sdf = pd.DataFrame(seq_hist)[["seq_len", "val_rmse", "val_mae", "best_epoch"]]
-            st.dataframe(sdf.style.format({"val_rmse": "{:,.2f}", "val_mae": "{:,.2f}"}).highlight_min(subset=["val_rmse"], color="#eaf4ee"),
-                         width="stretch", hide_index=True)
-        if GS_CSV_PATH.exists():
-            gs_all = pd.read_csv(GS_CSV_PATH)
-            sub_gs = gs_all[gs_all["model"] == name].sort_values(["val_rmse", "val_mae"]).head(5)
-            if not sub_gs.empty:
-                st.markdown(f"**Bước 2 — Top 5 cấu hình tối ưu trên Validation cho {name}**")
-                if name == "DeepVAR":
-                    cols_gs = ["seq_len", "hidden", "lr", "batch", "cov_type", "loss_type", "best_epoch", "val_rmse", "val_mae"]
-                else:
-                    cols_gs = ["seq_len", "hidden", "lr", "batch", "loss_type", "dir_weight", "use_attention", "best_epoch", "val_rmse", "val_mae"]
-                cols_gs = [c for c in cols_gs if c in sub_gs.columns]
-                st.dataframe(
-                    sub_gs[cols_gs].style.format({"val_rmse": "{:,.2f}", "val_mae": "{:,.2f}"}).highlight_min(subset=["val_rmse"], color="#eaf4ee"),
-                    width="stretch",
-                    hide_index=True,
-                )
-        tier1_audit = best_bundle.get("tier1_audit")
-        if tier1_audit:
-            st.markdown("**Bước 3 — Kiểm toán không gian tìm kiếm & ngân sách tuning (Tầng 1)**")
-            adf_t1 = pd.DataFrame(tier1_audit).rename(columns={
-                "model_group": "Nhóm mô hình",
-                "n_trials": "Số trial",
-                "total_tuning_sec": "Tổng thời gian (s)",
-                "mean_trial_sec": "TB / trial (s)",
-                "best_val_rmse": "Val RMSE tốt nhất",
-                "search_space": "Không gian tìm kiếm (Grid Search)",
-            })
+with st.expander("Bằng chứng lựa chọn bậc trễ / số epoch bằng 5-Fold RO-CV (Chỉ trên Train)", expanded=False):
+    if is_linear:
+        ord_path = RESULTS_DIR / f"order_selection_{name}.csv"
+        if ord_path.exists():
+            ord_df = pd.read_csv(ord_path)
             st.dataframe(
-                adf_t1.style.format({
-                    "Số trial": "{:,d}",
-                    "Tổng thời gian (s)": "{:,.1f}",
-                    "TB / trial (s)": "{:.2f}",
-                    "Val RMSE tốt nhất": "{:,.2f}",
-                }),
+                ord_df.style.format({
+                    "rocv_rmse_mean": "{:,.2f}",
+                    "rocv_mae_mean": "{:,.2f}",
+                    "val15_rmse": "{:,.2f}",
+                }, na_rep="–").highlight_min(subset=["rocv_rmse_mean"], color="#eaf4ee"),
                 width="stretch",
                 hide_index=True,
             )
+        else:
+            st.info(f"Chưa có tệp `order_selection_{name}.csv` trong `data/results/`.")
+    else:
+        ep_path = RESULTS_DIR / f"epoch_selection_{name}.csv"
+        if ep_path.exists():
+            ep_df = pd.read_csv(ep_path)
+            ep_sum = ep_df.groupby("epoch", as_index=False)["validation_rmse"].agg(mean="mean", std="std")
+            ep_sum.columns = ["Epoch", "RO-CV Val RMSE TB", "RO-CV Val RMSE Std"]
+            c_ep1, c_ep2 = st.columns([1.2, 1.3])
+            with c_ep1:
+                st.dataframe(
+                    ep_sum.style.format({
+                        "RO-CV Val RMSE TB": "{:,.2f}",
+                        "RO-CV Val RMSE Std": "{:,.2f}",
+                    }, na_rep="–").highlight_min(subset=["RO-CV Val RMSE TB"], color="#eaf4ee"),
+                    width="stretch",
+                    hide_index=True,
+                )
+            with c_ep2:
+                fig_ep_rc = go.Figure()
+                fig_ep_rc.add_trace(go.Scatter(
+                    x=ep_sum["Epoch"], y=ep_sum["RO-CV Val RMSE TB"],
+                    mode="lines+markers", name="RO-CV Val RMSE TB", line=dict(color="#1d4ed8", width=2),
+                ))
+                best_row = ep_sum.loc[ep_sum["RO-CV Val RMSE TB"].idxmin()]
+                fig_ep_rc.add_trace(go.Scatter(
+                    x=[best_row["Epoch"]], y=[best_row["RO-CV Val RMSE TB"]],
+                    mode="markers", marker=dict(color="#15803d", size=11), name=f"Khóa epoch={int(best_row['Epoch'])}",
+                ))
+                fig_ep_rc.update_layout(
+                    height=240, margin=dict(t=32, b=28, l=10, r=10),
+                    title=dict(text="RO-CV Validation RMSE theo Epoch", x=0, xanchor="left"),
+                    xaxis_title="Epoch", yaxis_title="RMSE",
+                )
+                st.plotly_chart(fig_ep_rc, width="stretch")
+        else:
+            st.info(f"Chưa có tệp `epoch_selection_{name}.csv` trong `data/results/`.")
 
     if not TORCH_OK:
         st.error("Chưa cài PyTorch — chạy `pip install torch` để huấn luyện mô hình học sâu.")
 
+def _build_session_raw_df(date_col: str) -> pd.DataFrame | None:
+    clean_panel = st.session_state.get("df_clean_panel")
+    if clean_panel is None or not isinstance(clean_panel, pd.DataFrame) or clean_panel.empty:
+        return None
+    df_out = clean_panel.copy()
+    master = st.session_state.get("df_master")
+    if isinstance(master, pd.DataFrame) and not master.empty and date_col in master.columns:
+        flag_cols = [c for c in master.columns if (c.startswith("is_imputed") or c == "london_roll_unrecovered") and c not in df_out.columns]
+        if flag_cols:
+            m_flags = master[[date_col] + flag_cols].copy()
+            m_flags[date_col] = pd.to_datetime(m_flags[date_col])
+            df_out[date_col] = pd.to_datetime(df_out[date_col])
+            df_out = df_out.merge(m_flags, on=date_col, how="left")
+            for fc in flag_cols:
+                df_out[fc] = df_out[fc].fillna(0).astype(int)
+    return df_out
+
+
 # =============================================================================== KHỐI 3
 st.subheader("Cửa sổ huấn luyện")
-blocked = (name == "VARX" and not base_set) or (not is_linear and not TORCH_OK)
-if name == "VARX" and not base_set:
-    st.warning("Chưa có biến ngoại sinh nào được chọn ở Trang 4 (hãy chọn biến ở Trang 4 hoặc dùng mô hình VAR).")
-run = st.button(f"Khởi chạy Huấn luyện [{name}]", type="primary", disabled=blocked)
+blocked = (name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected) or (not is_linear and not TORCH_OK)
+if name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected:
+    st.warning(f"Chưa có biến ngoại sinh nào được chọn ở Trang 4 cho {name}.")
+
+run = st.button(f"Khởi chạy Huấn luyện {name}", type="primary", disabled=blocked)
 bar = st.progress(0.0)
+status_line = st.empty()
 term = st.empty()
 store = st.session_state.get("results") or {}
 prev = store.get(name)
@@ -300,215 +302,260 @@ if run:
         lines.append(msg)
         term.code("\n".join(lines[-25:]), language="text")
 
-    t0 = time.perf_counter()
-    log(f"$ train --model {name} --scope {alloc['scope']} --data \"{alloc['label']}\"")
-    out = {"scope": alloc["scope"], "feats": alloc["feats"], "hp": hp, "history": None, "attn": None}
-    if is_linear:
-        if is_wide:
-            log(f"[model] {name} (Đa tỉnh đồng thời · {len(endog_list)} biến nội sinh)")
-            pred, mdl = run_wide_pkg(
-                pkg_df, meta["y_levels"], date_col, endog_list, alloc["feats"],
-                d, hp["p"], hp["q"], hp["alpha"], hp["ect"], 2, levels_in,
-                shrinkage=hp.get("shrinkage", 1.0), endog_labels=endog_labels, d_map=meta.get("d_map"),
-            )
-            for i, (e, g_p) in enumerate(pred.groupby("province", sort=False), 1):
-                m = metrics(g_p["y_true"], g_p["y_pred"], g_p.get("y_prev"))
-                dir_txt = f" · Đúng hướng={m['Đúng hướng (%)']:.1f}%" if "Đúng hướng (%)" in m else ""
-                log(f"[{i}/{len(endog_list)}] {e}: p={hp['p']} q={hp['q']} · RMSE={m['RMSE']:,.1f} · MAPE={m['MAPE (%)']:.2f}%{dir_txt}")
-            bar.progress(1.0)
-            out["model"] = mdl
-        else:
-            log(f"[model] {name} (Huấn luyện riêng {len(ents)} tỉnh)")
-            preds, models = [], {}
-            for i, e in enumerate(ents, 1):
-                g = groups[e]
-                p_, q_ = (hp["p"], hp["q"])
-                res, mdl = run_local_pkg(g, date_col, target, alloc["feats"], d, p_, q_, hp["alpha"], hp["ect"], 2,
-                                         levels_in, endog_cols=endog_list, shrinkage=hp.get("shrinkage", 1.0), d_map=meta.get("d_map"))
-                res.insert(1, "province", e)
-                preds.append(res)
-                models[e] = mdl
-                m = metrics(res["y_true"], res["y_pred"], res.get("y_prev"))
-                dir_txt = f" · Đúng hướng={m['Đúng hướng (%)']:.1f}%" if "Đúng hướng (%)" in m else ""
-                log(f"[{i}/{len(ents)}] {e}: p={p_} q={q_} · RMSE={m['RMSE']:,.1f} · MAPE={m['MAPE (%)']:.2f}%{dir_txt}")
-                bar.progress(i / len(ents))
-            pred = pd.concat(preds, ignore_index=True)
-            out["model"] = models
-    elif name == "DeepVAR":
-        if is_wide:
-            piv_y = meta["y_levels"].sort_values(date_col).set_index(date_col)[
-                [c for c in endog_list if c in meta["y_levels"].columns]
-            ]
-            col_names_out = [endog_labels.get(c, c) for c in piv_y.columns]
-        else:
-            piv_y = pk["C"].pivot(index=date_col, columns=entity_col, values="y_level").sort_index()
-            piv_y = piv_y[[e for e in ents if e in piv_y.columns]]
-            col_names_out = list(piv_y.columns)
+    def on_step(frac: float, msg: str):
+        bar.progress(float(min(max(frac, 0.0), 1.0)))
+        status_line.caption(f"Tiến độ: **{int(round(frac * 100))}%** — {msg}")
 
-        Y_arr = piv_y.values.astype(np.float64)
-        T, K = Y_arr.shape
+    cfg_tag = hp.get("config_id", "") if is_canon else f"Adaptive_{len(endog_list)}Y_{len(exog_effective)}X"
+    log(f"$ train --model {name} --repr simple_return --mode {'canonical' if is_canon else 'adaptive'} --config {cfg_tag}")
+    on_step(0.05, "Đang khởi tạo dữ liệu và cấu hình...")
+    session_raw_df = _build_session_raw_df(date_col)
+    out = run_official_model_simple_return(
+        name=name,
+        hp=hp,
+        endog_cols=endog_list,
+        exog_cols=exog_selected,
+        endog_labels=endog_labels,
+        date_col=date_col,
+        train_end=train_end,
+        l_max=l_max_official,
+        raw_df=session_raw_df,
+        y_levels=meta.get("y_levels"),
+        pk=pk,
+        meta=meta,
+        seeds=seeds_official,
+        progress_cb=log,
+        step_cb=on_step,
+    )
+    on_step(1.0, f"Hoàn tất huấn luyện {name} trong {out['seconds']:.2f}s.")
 
-        is_train = pd.to_datetime(piv_y.index) <= pd.Timestamp(train_end)
-        n_train_total = int(is_train.sum())
-        n_val = max(1, int(n_train_total * 0.15))
-        n_train = n_train_total - n_val
-
-        cov_type = str(hp.get("cov_type", "low_rank"))
-        rank_val = int(hp.get("rank", 2))
-        log(f"[model] DeepVAR (Salinas et al., 2019; Rangapuram et al., 2021) · {K} tỉnh · Global LSTM(hidden={hp['hidden']}, layers={hp['layers']}) · "
-            f"cov={cov_type}(r={rank_val}) · p={hp['seq_len']} · train/val/test={n_train}/{n_val}/{T - n_train_total}")
-
-        cfg = DeepVARConfig(
-            p=hp["seq_len"],
-            hidden=hp["hidden"],
-            num_layers=hp["layers"],
-            dropout=0.0,
-            cov_type=cov_type,
-            rank=rank_val,
-            target_mode="diff",
-            lr=hp["lr"],
-            batch_size=hp["batch"],
-            max_epochs=hp["epochs"],
-            patience=hp["patience"] if hp["early"] else hp["epochs"] + 1,
-            seed=42,
+    ss = out.get("seed_summary") or {}
+    m = out["metrics"]
+    n_obs_cells = int(ss.get("n_eval_obs_cells", 3556))
+    if ss.get("n_seeds", 1) > 1:
+        log(
+            f"[done] Ensemble {ss['n_seeds']} seeds ({n_obs_cells:,} ô): RMSE={m['RMSE']:,.2f} · "
+            f"MAE={m['MAE']:,.2f} · R2_ret={m['R2_ret']:+.4f} · Skill={m['Skill_RMSE (%)']:+.2f}% · "
+            f"DA={m['Đúng hướng (%)']:.2f}% | Single-seed RMSE={ss['RMSE_mean']:,.2f} ± {ss['RMSE_std']:,.2f} · {out['seconds']:.1f}s"
         )
-        model = DeepVAR(cfg, device="cpu")
-
-        def cb(ep, total, trl, val):
-            bar.progress(min(1.0, ep / total))
-            log(f"Epoch {ep:03d}/{total:03d} - train_nll: {trl:.5f} - val_nll: {val:.5f}")
-
-        model.fit(Y_arr, None, n_train, n_val, verbose=0, progress_cb=cb)
-        if hp["early"]:
-            log(f"[early-stopping] epoch tốt nhất = {model.best_epoch}")
-
-        y_hat, idx = model.predict(Y_arr, None, start=n_train_total)
-        test_dates = piv_y.index[idx]
-
-        prov_preds = []
-        for col_i, prov_name in enumerate(col_names_out):
-            prov_preds.append(pd.DataFrame({
-                "date": test_dates,
-                "province": prov_name,
-                "y_true": piv_y.iloc[idx, col_i].values,
-                "y_pred": y_hat[:, col_i],
-                "y_prev": piv_y.iloc[idx - 1, col_i].values
-            }))
-        pred = pd.concat(prov_preds, ignore_index=True)
-        out.update(model=model, history=pd.DataFrame(model.history_detail))
     else:
-        from modules.models.deepvarx import DeepVARX, prepare_panel_windows, prepare_wide_windows, train_model
-        from modules.models.lstm_attention import LSTMForecaster, LSTMAttentionForecaster
+        log(
+            f"[done] Masked OLS ({n_obs_cells:,} ô): RMSE={m['RMSE']:,.2f} · MAE={m['MAE']:,.2f} · "
+            f"R2_ret={m['R2_ret']:+.4f} · Skill={m['Skill_RMSE (%)']:+.2f}% · DA={m['Đúng hướng (%)']:.2f}% · {out['seconds']:.2f}s"
+        )
 
-        if is_wide:
-            exog_actual = [f for f in alloc["feats"] if f not in endog_list]
-            data = prepare_wide_windows(pk["C"], meta["y_levels"], date_col, endog_list, exog_actual,
-                                        hp["seq_len"], train_end)
-            n_out = len(endog_list)
-            n_prov_emb, emb_dim = 0, 0
-        else:
-            data = prepare_panel_windows(pk["C"], date_col, entity_col, target, alloc["feats"], hp["seq_len"],
-                                         train_end, meta["scalers"])
-            n_out = 1
-            n_prov_emb, emb_dim = len(ents), hp["emb"]
-
-        n_in = len(data["cols"])
-        if name == "DeepVARX":
-            Cls = DeepVARX
-        elif name == "LSTM" and hp.get("use_attention"):
-            Cls = LSTMAttentionForecaster
-        else:
-            Cls = LSTMForecaster
-
-        use_res = hp.get("use_residual", True)
-        model = Cls(n_in, hp["hidden"], hp["layers"], 0.1 if hp["layers"] > 1 else 0.0, n_prov_emb, emb_dim, residual=use_res, n_out=n_out)
-        log(f"[model] {name} (Residual Learning: {'Bật' if use_res else 'Tắt'}) · {n_in} biến vào · {n_out} biến ra · hidden={hp['hidden']} · "
-            f"windows train/val/test={len(data['Xtr']):,}/{len(data['Xva']):,}/{len(data['Xte']):,}")
-
-        def cb(ep, total, trl, val):
-            bar.progress(min(1.0, ep / total))
-            log(f"Epoch {ep:03d}/{total:03d} - loss: {trl:.5f} - val_loss: {val:.5f}")
-
-        track_attn = name == "DeepVARX" or (name == "LSTM" and hp.get("use_attention", False))
-        tr = train_model(model, data, hp["epochs"], hp["lr"], hp["batch"],
-                         hp["patience"] if hp["early"] else hp["epochs"] + 1, 42, track_attn, cb,
-                         restore_best=hp["early"], dir_weight=hp.get("dir_weight", 0.05),
-                         loss_type=hp.get("loss_type", "huber"), huber_beta=hp.get("huber_beta", 1.0))
-        if hp["early"]:
-            log(f"[early-stopping] epoch tốt nhất = {tr['best_epoch']}")
-
-        if is_wide:
-            pred_mat = np.asarray(tr["pred_scaled"], dtype=float)
-            if pred_mat.ndim == 1:
-                pred_mat = pred_mat[:, None]
-            prov_preds = []
-            for col_i, ecol in enumerate(endog_list):
-                mu_k, sd_k = meta["scalers"][ecol]
-                prov_preds.append(pd.DataFrame({
-                    "date": data["dates_te"],
-                    "province": endog_labels.get(ecol, ecol),
-                    "y_true": data["true_te"][:, col_i],
-                    "y_pred": pred_mat[:, col_i] * sd_k + mu_k,
-                    "y_prev": data["prev_te"][:, col_i],
-                }))
-            pred = pd.concat(prov_preds, ignore_index=True)
-            prov_attn = np.full(len(data["dates_te"]), "Toàn hệ thống (Đa tỉnh)", dtype=object)
-        else:
-            pred = pd.DataFrame({"date": data["dates_te"], "province": data["prov_te"], "y_true": data["true_te"],
-                                 "y_pred": tr["pred_scaled"] * data["sd_te"] + data["mu_te"], "y_prev": data["prev_te"]})
-            prov_attn = data["prov_te"]
-
-        out.update(model=model, history=tr["history"])
-        if "attn_test" in tr or "attn_time" in tr:
-            out["attn"] = {"cols": data["cols"], "endog_cols": list(endog_list), "test": tr.get("attn_test"),
-                           "dates": data["dates_te"], "prov": prov_attn, "epoch": tr.get("attn_epoch"),
-                           "lag": tr.get("attn_lag"), "time": tr.get("attn_time"), "best_epoch": tr.get("best_epoch")}
-
-    by = pd.DataFrame([{"province": e, **metrics(g["y_true"], g["y_pred"], g.get("y_prev"))} for e, g in pred.groupby("province")])
-    metric_cols = [c for c in ["RMSE", "MAE", "MAPE (%)", "sMAPE (%)", "R²", "Đúng hướng (%)"] if c in by.columns]
-    avg = {k: float(by[k].mean()) for k in metric_cols}
-    out.update(pred=pred, by_prov=by, metrics=avg, seconds=time.perf_counter() - t0)
-
-    naive_m = metrics(pred["y_true"], pred["y_prev"])
-    naive_rmse = naive_m["RMSE"]
-    naive_mae = naive_m["MAE"]
-    out["naive_metrics"] = naive_m
-
-    dir_summary = f" · Đúng hướng={avg['Đúng hướng (%)']:.1f}%" if "Đúng hướng (%)" in avg else ""
-    s_mape_txt = f" · sMAPE={avg['sMAPE (%)']:.2f}%" if "sMAPE (%)" in avg else ""
-    r2_txt = f" · R²={avg['R²']:.4f}" if "R²" in avg else ""
-    log(f"[done] TB {len(by)} tỉnh: RMSE={avg['RMSE']:,.1f} · MAE={avg['MAE']:,.1f} · MAPE={avg['MAPE (%)']:.2f}%{s_mape_txt}{r2_txt}{dir_summary} (VNĐ/kg) · "
-        f"{out['seconds']:.1f}s")
-    naive_smape_txt = f" · sMAPE={naive_m['sMAPE (%)']:.2f}%" if "sMAPE (%)" in naive_m else ""
-    naive_r2_txt = f" · R²={naive_m['R²']:.4f}" if "R²" in naive_m else ""
-    log(f"[benchmark] Naive: RMSE={naive_rmse:,.1f} · MAE={naive_mae:,.1f}{naive_smape_txt}{naive_r2_txt}")
+    pm_prob = out.get("prob_metrics") or {}
+    if pm_prob:
+        dim_k = int(pm_prob.get("target_dim", len(endog_list)))
+        log(
+            f"[probabilistic] Joint NLL ({dim_k}D)={pm_prob['Joint_NLL_4D']:.4f} · "
+            f"Energy Score ({dim_k}D)={pm_prob['Energy_Score_4D']:,.2f} · Cov90={pm_prob['Coverage_90_pct']:.2f}%"
+        )
 
     out["log"] = "\n".join(lines)
     store[name] = out
     st.session_state["results"] = store
 
-    from modules.result_manager import save_model_run
-    save_model_run(name, out, alloc_info=alloc, meta=meta)
-    st.info(f"Đã hoàn thành huấn luyện {name} ({alloc['scope']}) và lưu kết quả vào data/results/.")
+    modules.result_manager.save_model_run(name, out, alloc_info=alloc, meta=meta)
+    st.info(f"Đã hoàn thành huấn luyện {name} và đồng bộ vào data/results/.")
     st.toast(f"Đã lưu kết quả của mô hình {name}.")
 elif prev is not None:
     bar.progress(1.0)
+    status_line.caption(f"Trạng thái: Đã có kết quả lưu sẵn của **{name}**.")
     term.code(prev["log"], language="text")
+    ss = prev.get("seed_summary") or {}
     m = prev["metrics"]
-    dir_p = f" · Đúng hướng {m['Đúng hướng (%)']:.1f}%" if "Đúng hướng (%)" in m else ""
-    st.caption(f"Kết quả đã lưu (trung bình {len(prev['by_prov'])} tỉnh): RMSE {m['RMSE']:,.1f} · MAE {m['MAE']:,.1f} · MAPE {m['MAPE (%)']:.2f}% · sMAPE {m.get('sMAPE (%)', np.nan):.2f}% · R² {m.get('R²', np.nan):.4f}{dir_p}")
+    n_obs_cells = int(ss.get("n_eval_obs_cells", 3556))
+    if ss.get("n_seeds", 1) > 1:
+        st.caption(
+            f"Kết quả đã lưu (Ensemble {ss['n_seeds']} seeds, {n_obs_cells:,} ô quan sát): "
+            f"RMSE `{m['RMSE']:,.2f}` · MAE `{m['MAE']:,.2f}` · MAPE `{m['MAPE (%)']:.3f}%` · DA `{m['Đúng hướng (%)']:.2f}%` "
+            f"(Single-seed `{ss['RMSE_mean']:,.2f} ± {ss['RMSE_std']:,.2f}`)"
+        )
+    else:
+        st.caption(
+            f"Kết quả đã lưu ({n_obs_cells:,} ô quan sát): RMSE `{m['RMSE']:,.2f}` · MAE `{m['MAE']:,.2f}` · "
+            f"MAPE `{m['MAPE (%)']:.3f}%` · DA `{m.get('Đúng hướng (%)', np.nan):.2f}%`"
+        )
+
+# =============================================================================== CHẨN ĐOÁN TRỰC QUAN SAU HUẤN LUYỆN
+cur_res = store.get(name)
+if cur_res is not None:
+    if is_linear:
+        diag = cur_res.get("ols_diagnostics") or {}
+        if diag:
+            with st.expander(f"Chẩn đoán Ước lượng OLS & Biểu đồ chọn bậc RO-CV ({name})", expanded=True):
+                d1, d2, d3, d4 = st.columns(4)
+                d1.metric("Bậc trễ khóa", f"p={diag.get('p')}" + (f", q={diag.get('q')}" if name == "VARX" else ""))
+                d2.metric("Tổng tham số", f"{diag.get('n_params', 0):,}")
+                max_eig = diag.get("max_companion_eig", np.nan)
+                d3.metric("Max |λ| (Companion)", f"{max_eig:.4f}" if pd.notna(max_eig) else "–")
+                d4.metric("Điều kiện ổn định", "STABLE (< 1.0)" if diag.get("is_stable") else "UNSTABLE")
+
+                eq_df = pd.DataFrame(diag.get("equations") or [])
+                if not eq_df.empty:
+                    st.markdown(f"**Chẩn đoán {len(eq_df)} phương trình Masked OLS theo từng tỉnh**")
+                    st.dataframe(
+                        eq_df.rename(columns={
+                            "province": "Tỉnh",
+                            "n_obs_train": "Số mẫu Train",
+                            "r2_insample": "R² in-sample",
+                            "resid_std_ret": "Resid Std (ret)",
+                            "test_rmse": "Test RMSE",
+                            "test_mae": "Test MAE",
+                            "test_da": "Test DA (%)",
+                        }).style.format({
+                            "R² in-sample": "{:.4f}",
+                            "Resid Std (ret)": "{:.5f}",
+                            "Test RMSE": "{:,.2f}",
+                            "Test MAE": "{:,.2f}",
+                            "Test DA (%)": "{:.2f}%",
+                        }),
+                        width="stretch",
+                        hide_index=True,
+                    )
+
+                ord_path = RESULTS_DIR / f"order_selection_{name}.csv"
+                top_ex = diag.get("top_exog_coefs") or []
+                if ord_path.exists() and top_ex:
+                    c_ols1, c_ols2 = st.columns(2)
+                else:
+                    c_ols1, c_ols2 = st.container(), None
+
+                if ord_path.exists():
+                    ord_df = pd.read_csv(ord_path)
+                    with c_ols1:
+                        fig_ord = go.Figure()
+                        if name == "VAR":
+                            fig_ord.add_trace(go.Scatter(
+                                x=ord_df["p"], y=ord_df["rocv_rmse_mean"],
+                                mode="lines+markers", name="RO-CV Val RMSE", line=dict(color="#1d4ed8", width=2),
+                            ))
+                            best_o = ord_df.loc[ord_df["rocv_rmse_mean"].idxmin()]
+                            fig_ord.add_trace(go.Scatter(
+                                x=[best_o["p"]], y=[best_o["rocv_rmse_mean"]],
+                                mode="markers", marker=dict(color="#15803d", size=11), name=f"Khóa p={int(best_o['p'])}",
+                            ))
+                            fig_ord.update_xaxes(dtick=1, title="Bậc trễ p")
+                        else:
+                            for q_val, grp in ord_df.sort_values("p").groupby("q"):
+                                fig_ord.add_trace(go.Scatter(
+                                    x=grp["p"], y=grp["rocv_rmse_mean"],
+                                    mode="lines+markers", name=f"q={int(q_val)}",
+                                ))
+                            best_o = ord_df.loc[ord_df["rocv_rmse_mean"].idxmin()]
+                            fig_ord.add_trace(go.Scatter(
+                                x=[best_o["p"]], y=[best_o["rocv_rmse_mean"]],
+                                mode="markers", marker=dict(color="#15803d", size=12, symbol="star"),
+                                name=f"Khóa (p={int(best_o['p'])}, q={int(best_o['q'])})",
+                            ))
+                            fig_ord.update_xaxes(dtick=1, title="Bậc trễ p")
+                        fig_ord.update_layout(
+                            height=300, margin=dict(t=42, b=30, l=10, r=10),
+                            title=dict(text=f"Đường chọn bậc RO-CV ({name})", x=0, xanchor="left"),
+                            yaxis_title="RO-CV Val RMSE",
+                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                        )
+                        st.plotly_chart(fig_ord, width="stretch")
+
+                if top_ex and c_ols2 is not None:
+                    ex_df = pd.DataFrame(top_ex[:10]).sort_values("mean_abs_std_coef", ascending=True)
+                    with c_ols2:
+                        fig_ex = go.Figure(go.Bar(
+                            x=ex_df["mean_abs_std_coef"],
+                            y=ex_df["feature"],
+                            orientation="h",
+                            marker_color="#0f766e",
+                        ))
+                        fig_ex.update_layout(
+                            height=300, margin=dict(t=42, b=30, l=10, r=10),
+                            title=dict(text="Top 10 hạng tử ngoại sinh chuẩn hóa (|β·σₓ| TB)", x=0, xanchor="left"),
+                            xaxis_title="Độ lớn tác động chuẩn hóa TB",
+                        )
+                        st.plotly_chart(fig_ex, width="stretch")
+    else:
+        cur_hist = cur_res.get("history")
+        if isinstance(cur_hist, pd.DataFrame) and not cur_hist.empty and len(cur_hist.columns) > 1:
+            n_seeds_cur = int((cur_res.get("seed_summary") or {}).get("n_seeds", 5))
+            with st.expander(f"Đường cong hội tụ theo Epoch ({len(cur_hist)} epochs · Trung bình {n_seeds_cur} seeds)", expanded=True):
+                mse_col = "train_masked_mse" if "train_masked_mse" in cur_hist.columns else ("train_mse" if "train_mse" in cur_hist.columns else None)
+                has_nll = "train_nll" in cur_hist.columns
+                has_val = "val_obs_RMSE" in cur_hist.columns
+                dtick_val = 1 if len(cur_hist) <= 15 else None
+
+                plots_spec = []
+                if mse_col:
+                    plots_spec.append((mse_col, "Hội tụ Train MSE theo Epoch", "Masked MSE (scaled)", "#1d4ed8", False))
+                if has_nll:
+                    plots_spec.append(("train_nll", "Hội tụ Train Low-Rank NLL theo Epoch", "NLL (scaled)", "#b45309", False))
+                if has_val:
+                    plots_spec.append(("val_obs_RMSE", "Validation RMSE theo Epoch (Early-Stopping)", "Val RMSE (VNĐ/kg)", "#15803d", True))
+
+                if plots_spec:
+                    cols_p = st.columns(len(plots_spec))
+                    for col_ui, (col_name, title_txt, ylab, color_hex, mark_min) in zip(cols_p, plots_spec):
+                        with col_ui:
+                            sub_h = cur_hist[["epoch", col_name]].dropna()
+                            fig_h = go.Figure(go.Scatter(
+                                x=sub_h["epoch"], y=sub_h[col_name],
+                                mode="lines+markers", name=col_name, line=dict(color=color_hex, width=2),
+                            ))
+                            if mark_min and not sub_h.empty:
+                                best_r = sub_h.loc[sub_h[col_name].idxmin()]
+                                fig_h.add_trace(go.Scatter(
+                                    x=[best_r["epoch"]], y=[best_r[col_name]],
+                                    mode="markers", marker=dict(color="#dc2626", size=10, symbol="star"),
+                                    name=f"Min @ ep={int(best_r['epoch'])}",
+                                ))
+                            fig_h.update_layout(
+                                height=270, margin=dict(t=36, b=28, l=10, r=10),
+                                title=dict(text=title_txt, x=0, xanchor="left"),
+                                xaxis_title="Epoch", yaxis_title=ylab,
+                                showlegend=mark_min,
+                            )
+                            if dtick_val is not None:
+                                fig_h.update_xaxes(dtick=dtick_val)
+                            st.plotly_chart(fig_h, width="stretch")
+                st.dataframe(cur_hist.style.format({"epoch": "{:.0f}"}, na_rep="–"), width="stretch", hide_index=True)
 
 # =============================================================================== TRẠNG THÁI
 st.divider()
 trained = st.session_state.get("results") or {}
-rows = [{"Mô hình": m, "Phạm vi": allocation(m, base_set, ext_set, endog_cols=endog_list, mode=meta.get("mode", "panel"))["scope"],
-         "Trạng thái": "Đã huấn luyện" if m in trained else "Chưa huấn luyện",
-         "RMSE TB (VNĐ/kg)": trained[m]["metrics"]["RMSE"] if m in trained else np.nan,
-         "MAE TB (VNĐ/kg)": trained[m]["metrics"]["MAE"] if m in trained else np.nan,
-         "MAPE (%)": trained[m]["metrics"].get("MAPE (%)", np.nan) if m in trained else np.nan,
-         "sMAPE (%)": trained[m]["metrics"].get("sMAPE (%)", np.nan) if m in trained else np.nan,
-         "R²": trained[m]["metrics"].get("R²", np.nan) if m in trained else np.nan,
-         "Đúng hướng (%)": trained[m]["metrics"].get("Đúng hướng (%)", np.nan) if m in trained else np.nan} for m in ORDER]
-st.dataframe(pd.DataFrame(rows).style.format({"RMSE TB (VNĐ/kg)": "{:,.1f}", "MAE TB (VNĐ/kg)": "{:,.1f}", "MAPE (%)": "{:.2f}%", "sMAPE (%)": "{:.2f}%", "R²": "{:.4f}", "Đúng hướng (%)": "{:.1f}%"}, na_rep="–"), width="stretch", hide_index=True)
+rows = []
+for mod in ORDER:
+    r_m = trained.get(mod)
+    if r_m:
+        ss_m = r_m.get("seed_summary") or {}
+        mm = r_m["metrics"]
+        single_str = f"{ss_m['RMSE_mean']:,.2f} ± {ss_m['RMSE_std']:,.2f}" if ss_m.get("n_seeds", 1) > 1 else f"{mm['RMSE']:,.2f}"
+        rows.append({
+            "Mô hình": mod,
+            "Biểu diễn": "Simple Return",
+            "Cấu hình": r_m.get("config_id") or best_models.get(mod, {}).get("config_id", "–"),
+            "Trạng thái": "Đã huấn luyện",
+            "RMSE (Ensemble / OLS)": f"{mm['RMSE']:,.2f}",
+            "RMSE (Single-Seed Mean ± Std)": single_str,
+            "MAE (VNĐ/kg)": f"{mm['MAE']:,.2f}",
+            "MAPE (%)": mm.get("MAPE (%)", np.nan),
+            "Đúng hướng (%)": mm.get("Đúng hướng (%)", np.nan),
+        })
+    else:
+        rows.append({
+            "Mô hình": mod,
+            "Biểu diễn": "Simple Return",
+            "Cấu hình": best_models.get(mod, {}).get("config_id", "–"),
+            "Trạng thái": "Chưa huấn luyện",
+            "RMSE (Ensemble / OLS)": "–",
+            "RMSE (Single-Seed Mean ± Std)": "–",
+            "MAE (VNĐ/kg)": "–",
+            "MAPE (%)": np.nan,
+            "Đúng hướng (%)": np.nan,
+        })
+
+st.dataframe(
+    pd.DataFrame(rows).style.format({"MAPE (%)": "{:.3f}%", "Đúng hướng (%)": "{:.2f}%"}, na_rep="–"),
+    width="stretch",
+    hide_index=True,
+)
 if trained:
     st.page_link("pages/6_Bao_cao_Thuc_nghiem.py", label="Chuyển sang Trang 6 · Báo cáo thực nghiệm")

@@ -1,0 +1,71 @@
+{
+  "dataset": "D:\\TLCN\\gd4_mohinh\\data\\data_daily_clean_v3.csv",
+  "sha256": "2ef44541d1f87c713b8e3e414f7f17b1f52188c723e7ab99f8dd23704e2d7ee5",
+  "dates": [
+    "2013-01-01",
+    "2026-10-30"
+  ],
+  "rows": 3609,
+  "cutoff": "2022-09-06",
+  "target_cols": [
+    "price_dak_lak",
+    "price_lam_dồng",
+    "price_gia_lai",
+    "price_dak_nong"
+  ],
+  "flag_cols": [
+    "is_imputed_dak_lak",
+    "is_imputed_lam_dồng",
+    "is_imputed_gia_lai",
+    "is_imputed_dak_nong"
+  ],
+  "exog_cols": [
+    "ret_london",
+    "ret_arabica",
+    "ret_brent",
+    "ret_dxy",
+    "ret_usd_vnd",
+    "sin_day_of_year"
+  ],
+  "target": "P[t] / P[t-1] - 1 on successive dataset rows",
+  "inputs": "last observed domestic price carried forward; returns and price anchor from causal series",
+  "mask": "both price endpoints observed; same mask in fit and score, including RO-CV",
+  "exogenous_timing": "past rows only; intraday publication times unverified; unresolved London returns neutral",
+  "historical_test": "Previously inspected. Results are descriptive.",
+  "folds": [
+    {
+      "fit_end": "2018-11-06",
+      "validation_start": "2018-11-07",
+      "validation_end": "2019-08-13"
+    },
+    {
+      "fit_end": "2019-08-13",
+      "validation_start": "2019-08-14",
+      "validation_end": "2020-05-19"
+    },
+    {
+      "fit_end": "2020-05-19",
+      "validation_start": "2020-05-20",
+      "validation_end": "2021-02-23"
+    },
+    {
+      "fit_end": "2021-02-23",
+      "validation_start": "2021-02-24",
+      "validation_end": "2021-11-30"
+    },
+    {
+      "fit_end": "2021-11-30",
+      "validation_start": "2021-12-01",
+      "validation_end": "2022-09-06"
+    }
+  ],
+  "neural_selection_seed": 42,
+  "epoch_candidates": [
+    1,
+    3,
+    5,
+    10,
+    20
+  ],
+  "neural_distribution": "Raw equal-weight seed mixture, without variance calibration"
+}

@@ -1,75 +1,116 @@
-"""Hồ sơ học thuật (Academic Profile) và quy tắc cấp phát dữ liệu cho 5 mô hình."""
+"""Hồ sơ mô hình và quy tắc cấp phát dữ liệu cho 6 cấu hình chính thức trên Simple Return."""
 from __future__ import annotations
 
-ORDER = ["VAR", "VARX", "LSTM", "DeepVAR", "DeepVARX"]
+ORDER = ["VAR", "VARX", "LSTM", "DeepVAR", "DeepVARX", "DeepVARX_ImpNoise"]
 
 PROFILES = {
     "VAR": {
-        "title": "VAR (Vector Autoregression)", "family": "linear",
-        "latex": [r"Y_t = c + \Phi_1 Y_{t-1} + \dots + \Phi_p Y_{t-p} + \epsilon_t"],
-        "use": "Mô hình cơ sở (Baseline) đánh giá động lực nội sinh của giá.",
-        "pros": ["Đơn giản, dễ diễn giải", "Lý thuyết thống kê hoàn thiện"],
-        "cons": ["Phân rã nhanh khi số biến tăng (Curse of Dimensionality)", "Chỉ nắm bắt quan hệ tuyến tính",
-                 "Không dùng biến ngoại sinh"],
-        "impl": "OLS trên chuỗi sai phân bậc d (giữ nguyên biến đã dừng), dự báo 1 bước rồi quy đổi về VNĐ/kg.",
+        "title": "VAR",
+        "family": "linear",
+        "latex": [
+            r"\mathbf{r}_t = \mathbf{c} + \sum_{i=1}^{p} A_i \mathbf{r}_{t-i} + \boldsymbol{\varepsilon}_t,\qquad \widehat{P}_{t,k} = P_{t-1,k}(1 + \widehat{r}_{t,k})"
+        ],
+        "use": "Mô hình tự hồi quy tuyến tính cơ sở chỉ dùng 4 chuỗi Simple Return nội sinh nhân quả.",
+        "pros": ["Đơn giản, minh bạch, lý thuyết thống kê hoàn chỉnh", "Không phụ thuộc biến ngoại sinh"],
+        "cons": ["Chỉ nắm bắt quan hệ tuyến tính", "Không khai thác thông tin thị trường quốc tế và tỷ giá"],
+        "impl": "Masked OLS theo từng phương trình trên lợi suất thực quan sát (obs_mask), bậc trễ p=2 chọn từ 5-Fold RO-CV trên Train.",
     },
     "VARX": {
-        "title": "VARX (VAR with Exogenous Variables)", "family": "linear",
-        "latex": [r"Y_t = c + \sum_{i=1}^{p} \Phi_i Y_{t-i} + \sum_{j=1}^{q} B_j X_{t-j} + \epsilon_t"],
-        "use": "Đánh giá tác động tuyến tính của biến ngoại sinh đã được sàng lọc.",
-        "pros": ["Khai thác thông tin vĩ mô, thị trường quốc tế và mùa vụ (X)"],
-        "cons": ["Nhạy cảm với đa cộng tuyến", "Dễ overfit nếu chọn sai biến X"],
-        "impl": "Ước lượng OLS trên chuỗi sai phân chọn lọc với trễ ngoại sinh quá khứ j = 1..q (không dùng X_t), dự báo 1 bước rồi quy đổi về VNĐ/kg.",
+        "title": "VARX",
+        "family": "linear",
+        "latex": [
+            r"\mathbf{r}_t = \mathbf{c} + \sum_{i=1}^{p} A_i \mathbf{r}_{t-i} + \sum_{j=1}^{q} B_j \mathbf{x}_{t-j} + \boldsymbol{\varepsilon}_t"
+        ],
+        "use": "Mở rộng VAR tuyến tính bằng 6 biến ngoại sinh (trễ quá khứ past_only) trên cùng chuỗi Simple Return nhân quả.",
+        "pros": ["Khai thác đồng thời giá quốc tế, dầu Brent, DXY, USD/VND và mùa vụ", "Ước lượng Masked OLS nhanh và ổn định"],
+        "cons": ["Giới hạn ở hàm ánh xạ tuyến tính", "Hệ số tĩnh từ giai đoạn trước 2022 suy giảm độ chính xác khi thị trường biến động mạnh giai đoạn 2024–2025"],
+        "impl": "Masked OLS trên 4 chuỗi nội sinh Y và 6 biến ngoại sinh quá khứ (past_only), cặp bậc (p=4, q=2) chọn từ 5-Fold RO-CV trên Train.",
     },
     "LSTM": {
-        "title": "LSTM (Long Short-Term Memory)", "family": "deep",
-        "latex": [r"f_t = \sigma(W_f \cdot [h_{t-1}, x_t] + b_f)",
-                  r"i_t = \sigma(W_i \cdot [h_{t-1}, x_t] + b_i),\quad o_t = \sigma(W_o \cdot [h_{t-1}, x_t] + b_o)"],
-        "use": "Cơ chế cổng (Forget, Input, Output) kiểm soát luồng thông tin theo thời gian.",
-        "pros": ["Nắm bắt phụ thuộc dài hạn", "Không cần dữ liệu phải dừng hoá"],
-        "cons": ["Hộp đen (Black-box), khó giải thích biến nào đóng góp nhiều nhất"],
-        "impl": "Mạng hồi quy trượt theo chuỗi (Y + X), hỗ trợ dự báo đồng thời các biến nội sinh.",
+        "title": "LSTM",
+        "family": "deep",
+        "latex": [
+            r"\mathbf{h}_{t-1} = \operatorname{LSTM}(\mathbf{r}_{t-L:t-1}),\qquad \widehat{\mathbf{r}}_t = W\mathbf{h}_{t-1} + \mathbf{b}"
+        ],
+        "use": "Mạng LSTM một tầng tiêu chuẩn chỉ dùng 4 chuỗi Simple Return nội sinh nhân quả, dự báo điểm đồng thời 4 tỉnh.",
+        "pros": ["Học biểu diễn phi tuyến của chuỗi lợi suất nội sinh", "Cùng giao thức RO-CV chọn số epoch cố định và tổng hợp 5 seeds"],
+        "cons": ["Thuần nội sinh (không dùng 6 biến ngoại sinh X)", "Chỉ đưa ra dự báo điểm (không có phân phối xác suất)"],
+        "impl": "LSTM 1 tầng (L=20, H=16, 4Y nhân quả, Z-score fit trên Full Train), tối ưu Masked MSE bằng AdamW (epochs=10, constant LR, raw 5-seed ensemble).",
     },
     "DeepVAR": {
-        "title": "DeepVAR (Tham khảo Salinas et al., 2019; Rangapuram et al., 2021)", "family": "deep",
-        "latex": [r"\Theta_t = \Psi(y_{t-1:t-p}, h_{t-1}; \Phi) = (\mu_t, \Sigma_t),\qquad \Sigma_t = D_t + V_t V_t^\top",
-                  r"\mathcal{L}_{\text{NLL}}(\Phi) = -\sum_t \log p(\Delta Y_t \mid \mu_t, \Sigma_t)"],
-        "use": "Phiên bản DeepVAR dự báo phân phối chuẩn đa biến N(mu_t, Sigma_t) trên chuỗi sai phân nội sinh, "
-               "triển khai dựa trên hướng tiếp cận Global LSTM + hiệp phương sai hạng thấp của Salinas et al. (2019) và Rangapuram et al. (2021).",
-        "pros": ["Nắm bắt động lực phi tuyến và tương quan chéo qua trạng thái ẩn chung và hiệp phương sai Low-Rank",
-                 "Khử xu hướng sai phân bậc 1 kết hợp Gaussian NLL giúp ổn định trên chuỗi giá không dừng"],
-        "cons": ["Thuần nội sinh (không dùng biến ngoại sinh X)",
-                 "Không có cơ chế Variable Gate và Temporal Attention để định lượng trọng số đầu vào"],
-        "impl": "Global LSTM trên chuỗi sai phân nội sinh ΔY (StandardScaler chỉ fit trên Sub-train), tối ưu bằng Gaussian NLL, dự báo 1 bước từ kỳ vọng mu_t cộng Y_{t-1}.",
+        "title": "DeepVAR",
+        "family": "deep",
+        "latex": [
+            r"\mathbf{r}_t \mid \mathbf{r}_{t-L:t-1} \sim \mathcal{N}(\boldsymbol{\mu}_{r,t}, \Sigma_{r,t}),\qquad \Sigma_{r,t} = V_t V_t^\top + \operatorname{diag}(\mathbf{d}_t)"
+        ],
+        "use": "Mô hình học sâu xác suất đa biến thuần nội sinh (4 biến Y nhân quả), kiến trúc GaussianVecLSTM tách gradient Faithful.",
+        "pros": [
+            "Tách gradient Faithful: nhánh kỳ vọng (mu_head) tối ưu Masked MSE, nhánh hiệp phương sai tách gradient tối ưu Low-Rank + Diagonal Joint NLL",
+            "Khoảng dự báo 90% co giãn theo mức giá P_{t-1} từ hỗn hợp Gaussian 5 seeds"
+        ],
+        "cons": ["Thuần nội sinh (không dùng 6 biến ngoại sinh X)"],
+        "impl": "GaussianVecLSTM + Faithful (L=20, H=32, layers=1, rank=2, epochs=10 từ 5-Fold RO-CV, raw equal-weight 5-seed mixture).",
     },
     "DeepVARX": {
-        "title": "DeepVARX (Mô hình đề xuất)", "family": "deep",
-        "latex": [r"Y_t = Y_{t-1} + \Delta_\theta\!\left(Y_{t-1:t-p},\, X_{t-1:t-p}\right)",
-                  r"\alpha_{t,v}=\mathrm{softmax}_v\!\left(W_a x_t + b_a\right),\qquad c=\sum_{\tau}\beta_\tau h_\tau"],
-        "use": "Kiến trúc tự hồi quy vector phi tuyến tích hợp biến ngoại sinh (Y và X) hướng dự báo điểm: kết hợp LSTM đa biến "
-               "với cơ chế Chú ý hai cấp Variable Gate + Temporal Attention (tham chiếu Bahdanau et al., 2015) và Residual Learning.",
-        "pros": ["Xử lý chuỗi giá phi dừng mạnh nhờ Residual Learning Y_{t-1} + Δ",
-                 "Variable Gate (α) và Temporal Attention (β) điều chỉnh trọng số đầu vào theo thời gian"],
-        "cons": ["Là kiến trúc tổng hợp (không phải một paper đơn lẻ), cần thí nghiệm đối chứng (Tầng 2) để tách đóng góp kiến trúc và biến X"],
-        "impl": "LSTM đa biến nhận đồng thời (Y, X) qua cửa sổ trượt; Variable Gate (α), Temporal Attention (β) và Residual Head xuất dự báo điểm VNĐ/kg.",
+        "title": "DeepVARX",
+        "family": "deep",
+        "latex": [
+            r"\mathbf{r}_t \mid (\mathbf{r}_{t-L:t-1}, \mathbf{x}_{t-L:t-1}) \sim \mathcal{N}(\boldsymbol{\mu}_{r,t}, \Sigma_{r,t}),\qquad \Sigma_{P,t} = D_{t-1}\,\Sigma_{r,t}\,D_{t-1}^\top"
+        ],
+        "use": "Mở rộng trực tiếp DeepVAR Faithful bằng 6 biến ngoại sinh X nhân quả (cùng lõi, cùng hàm mất mát Masked MSE + Low-Rank Joint NLL).",
+        "pros": [
+            "Tách biệt hoàn toàn tác động của 6 biến ngoại sinh so với DeepVAR trên cùng kiến trúc Faithful",
+            "Dự báo đồng thời giá kỳ vọng và hiệp phương sai có điều kiện đa biến 4 tỉnh"
+        ],
+        "cons": [
+            "Loại bỏ hoàn toàn các ngày thiếu dữ liệu khỏi hàm mục tiêu khi huấn luyện"
+        ],
+        "impl": "GaussianVecLSTM + Faithful (L=20, H=32, layers=1, rank=2, 4Y + 6X nhân quả, Masked MSE + Marginalized Low-Rank NLL, epochs=10 từ 5-Fold RO-CV, raw 5-seed mixture).",
+    },
+    "DeepVARX_ImpNoise": {
+        "title": "DeepVARX_ImpNoise",
+        "family": "deep",
+        "latex": [
+            r"\mathbf{r}_t \mid (\mathbf{r}_{t-L:t-1}, \mathbf{x}_{t-L:t-1}) \sim \mathcal{N}\!\left(\boldsymbol{\mu}_{r,t},\, V_t V_t^\top + \operatorname{diag}(\mathbf{d}_t + \boldsymbol{\sigma}_{\text{imp},t}^2)\right)"
+        ],
+        "use": "Biến thể quality-aware của DeepVARX giữ lại các ngày có giá nội suy trong huấn luyện kèm phương sai sai số đo ước lượng sigma_imp^2.",
+        "pros": [
+            "Tận dụng toàn bộ chuỗi huấn luyện thay vì bỏ các ngày nội suy, giảm trọng số MSE theo nghịch đảo phương sai và cộng sigma_imp^2 vào đường chéo NLL",
+            "Đạt sai số điểm (RMSE, MAE, R2_ret, DA) và Energy Score tốt nhất trên cả giai đoạn biến động 2024–2026"
+        ],
+        "cons": [
+            "Phương sai sai số nội suy sigma_imp^2 được ước lượng dựa trên giả định nội suy tuyến tính trong tập huấn luyện"
+        ],
+        "impl": "GaussianVecLSTM + Faithful (L=20, H=32, layers=1, rank=2, 4Y + 6X nhân quả, use_imp_noise=True, epochs=10 từ 5-Fold RO-CV, raw 5-seed mixture).",
     },
 }
 
 
-def allocation(name: str, base: list[str], ext: list[str], endog_cols: list[str] | None = None,
-               mode: str = "panel", **kwargs) -> dict:
-    """Dữ liệu cấp phát: tập biến (nội sinh bổ sung + ngoại sinh X) và phạm vi huấn luyện."""
+def allocation(
+    name: str,
+    base: list[str],
+    ext: list[str],
+    endog_cols: list[str] | None = None,
+    mode: str = "panel",
+    **kwargs,
+) -> dict:
+    """Dữ liệu cấp phát: VAR, LSTM, DeepVAR chỉ dùng 4 biến nội sinh Y; VARX, DeepVARX, DeepVARX_ImpNoise dùng Y + 6 biến X."""
     if endog_cols is None and "endog_cols" in kwargs:
         endog_cols = kwargs["endog_cols"]
     other_endog = [c for c in endog_cols[1:]] if (endog_cols and len(endog_cols) > 1) else []
+    exog_src = ext if ext else base
+    exog_all = list(other_endog + [c for c in exog_src if c not in other_endog])
     table = {
-        "VAR": ("Mô hình đa biến VAR (chỉ dùng hệ biến nội sinh Y)", "A", list(other_endog), "local"),
-        "VARX": ("Mô hình đa biến tuyến tính VARX (Y + X)", "A", list(other_endog + [c for c in base if c not in other_endog]), "local"),
-        "LSTM": ("Mô hình học sâu LSTM (Y + X)", "C", list(other_endog + [c for c in ext if c not in other_endog]), "global"),
-        "DeepVAR": ("Mô hình học sâu DeepVAR (chỉ dùng hệ biến nội sinh Y)", "C", list(other_endog), "global"),
-        "DeepVARX": ("Mô hình học sâu DeepVARX (Y + X)", "C", list(other_endog + [c for c in ext if c not in other_endog]), "global"),
+        "VAR": ("Mô hình tuyến tính VAR (Simple Return · chỉ 4 biến nội sinh Y)", "A", list(other_endog), "wide"),
+        "VARX": ("Mô hình tuyến tính VARX (Simple Return · 4 biến Y + 6 biến X)", "A", exog_all, "wide"),
+        "LSTM": ("Mô hình học sâu LSTM (Simple Return · chỉ 4 biến nội sinh Y)", "C", list(other_endog), "wide"),
+        "DeepVAR": ("Mô hình học sâu DeepVAR (Simple Return · chỉ 4 biến nội sinh Y)", "C", list(other_endog), "wide"),
+        "DeepVARX": ("Mô hình học sâu DeepVARX (Simple Return · 4 biến Y + 6 biến X)", "C", exog_all, "wide"),
+        "DeepVARX_ImpNoise": ("Mô hình học sâu DeepVARX_ImpNoise (Simple Return · 4 biến Y + 6 biến X + ImpNoise)", "C", exog_all, "wide"),
     }
     label, pkg, feats, scope = table[name]
-    if mode == "wide":
-        scope = "wide"
+    if mode != "wide" and name in ("VAR", "VARX"):
+        scope = "local"
+    elif mode != "wide":
+        scope = "global"
     return {"label": label, "pkg": pkg, "feats": feats, "scope": scope}

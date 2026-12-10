@@ -1,0 +1,24 @@
+{
+  "model": "VAR",
+  "config_id": "P2_CausalMasked",
+  "representation": "simple_return",
+  "p": 2,
+  "n_params": 36,
+  "is_stable": true,
+  "n_train": 2505,
+  "n_test": 1083,
+  "n_eval_obs_cells": 3556,
+  "metrics": {
+    "RMSE": 1749.4645006377052,
+    "MAE": 1017.4972123184667,
+    "MAPE (%)": 1.1115346211615382,
+    "sMAPE (%)": 1.1091488981902282,
+    "R²": 0.9964424705175654,
+    "R2_ret": -0.01355308586356796,
+    "Skill_RMSE (%)": -0.6220991116623331,
+    "Đúng hướng (%)": 49.55698136266422,
+    "all_RMSE": 2377.728564873697
+  },
+  "seconds": 0.06868720000784378,
+  "evaluated_at": "2026-12-10 18:32:48"
+}

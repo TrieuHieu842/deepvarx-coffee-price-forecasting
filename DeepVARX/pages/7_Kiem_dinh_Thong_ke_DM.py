@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from modules.model_specs import ORDER
+from modules.result_manager import load_all_saved_results
 from modules.stat_tests import diebold_mariano_basic
 from modules.ui import require, setup_page
 
@@ -18,10 +19,11 @@ RESULTS_DIR = Path("data/results")
 
 GROUP_MAP = {
     "VAR": "Chỉ dùng nội sinh (Y)",
+    "LSTM": "Chỉ dùng nội sinh (Y)",
     "DeepVAR": "Chỉ dùng nội sinh (Y)",
     "VARX": "Nội sinh (Y) + Ngoại sinh (X)",
-    "LSTM": "Nội sinh (Y) + Ngoại sinh (X)",
     "DeepVARX": "Nội sinh (Y) + Ngoại sinh (X)",
+    "DeepVARX_ImpNoise": "Nội sinh (Y) + Ngoại sinh (X)",
     "Naive (Random Walk)": "Tham chiếu cơ sở",
 }
 
@@ -35,20 +37,26 @@ def _results_signature() -> tuple:
 
 
 def _load_trained_forecasts() -> pd.DataFrame:
-    """Nạp dự báo của các mô hình đã huấn luyện từ data/results/ (ưu tiên) hoặc session_state."""
+    """Nạp dự báo của các mô hình đã huấn luyện từ data/results/ hoặc session_state."""
     frames = []
     res_state = st.session_state.get("results") or {}
+    if not res_state:
+        res_state = load_all_saved_results()
+        if res_state:
+            st.session_state["results"] = res_state
 
     for m in ORDER:
         pred_path = RESULTS_DIR / f"predictions_{m}.csv"
         df_m = None
-        if m in res_state and isinstance(res_state[m].get("pred"), pd.DataFrame) and not res_state[m]["pred"].empty:
-            df_m = res_state[m]["pred"].copy()
-        elif pred_path.exists():
+        if pred_path.exists():
             df_m = pd.read_csv(pred_path)
+        elif m in res_state and isinstance(res_state[m].get("pred"), pd.DataFrame) and not res_state[m]["pred"].empty:
+            df_m = res_state[m]["pred"].copy()
 
         if df_m is not None and {"date", "province", "y_true", "y_pred"}.issubset(df_m.columns):
             df_m = df_m.copy()
+            if "is_observed" in df_m.columns:
+                df_m = df_m[df_m["is_observed"].astype(bool)]
             df_m["date"] = pd.to_datetime(df_m["date"])
             df_m["model"] = m
             cols_keep = ["date", "province", "model", "y_true", "y_pred"]
@@ -171,7 +179,7 @@ date_range_str = f"{dates_all.min():%d/%m/%Y} – {dates_all.max():%d/%m/%Y}"
 n_pairs_per_group = len(models_avail) * (len(models_avail) - 1) // 2
 
 st.caption(
-    f"Kiểm định Diebold–Mariano cơ bản theo từng tỉnh trên tập kiểm thử ({n_obs_dyn:,} ngày: {date_range_str})."
+    f"Kiểm định Diebold–Mariano theo từng tỉnh trên tập kiểm thử ({n_obs_dyn:,} ngày: {date_range_str})."
 )
 
 with st.container(border=True):
@@ -219,7 +227,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "1. Tổng quan & Xếp hạng",
     "2. So sánh trực tiếp 2 mô hình",
     "3. Ma trận so sánh các cặp",
-    "4. Đối chứng đa Seed (Tầng 2)",
+    "4. Kiểm định DM Chính thức (HAC + HLN)",
     "5. Xuất dữ liệu báo cáo",
 ])
 
@@ -284,13 +292,15 @@ with tab1:
     t1_df = t1_df.sort_values("Mức giảm sai số (%)", ascending=False).reset_index(drop=True)
     t1_df.insert(0, "Hạng", [f"Hạng {i+1}" if r["Mô hình"] != "Naive (Random Walk)" else "Cơ sở" for i, r in t1_df.iterrows()])
 
-    def _hl_deepvarx_t1(row):
+    def _hl_target_models_t1(row):
+        if row["Mô hình"] == "DeepVARX_ImpNoise":
+            return ["background-color: #eaf4ee; font-weight: 600"] * len(row)
         if row["Mô hình"] == "DeepVARX":
             return ["background-color: #eaf2fb; font-weight: 600"] * len(row)
         return [""] * len(row)
 
     st.dataframe(
-        t1_df.style.apply(_hl_deepvarx_t1, axis=1).format({
+        t1_df.style.apply(_hl_target_models_t1, axis=1).format({
             "RMSE (VNĐ/kg)": "{:,.1f}",
             "MAE (VNĐ/kg)": "{:,.1f}",
             "Chênh lệch so với Naive": "{:+,.1f}",
@@ -300,24 +310,26 @@ with tab1:
         hide_index=True,
     )
 
-    dvx_row = t1_df[t1_df["Mô hình"] == "DeepVARX"]
-    if not dvx_row.empty:
-        r0 = dvx_row.iloc[0]
-        m_lbl = "RMSE" if loss_choice == "mse" else "MAE"
-        m_col = "RMSE (VNĐ/kg)" if loss_choice == "mse" else "MAE (VNĐ/kg)"
-        st.caption(
-            f"DeepVARX ({prov_choice}): **{r0['Hạng']}** · {m_lbl} = {r0[m_col]:,.1f} VNĐ/kg "
-            f"({r0['Mức giảm sai số (%)']:+.1f}% so với Naive) · {r0['Kết luận kiểm định (α = 0.05)']}."
-        )
+    for target_m in ("DeepVARX_ImpNoise", "DeepVARX"):
+        dvx_row = t1_df[t1_df["Mô hình"] == target_m]
+        if not dvx_row.empty:
+            r0 = dvx_row.iloc[0]
+            m_lbl = "RMSE" if loss_choice == "mse" else "MAE"
+            m_col = "RMSE (VNĐ/kg)" if loss_choice == "mse" else "MAE (VNĐ/kg)"
+            st.caption(
+                f"{target_m} ({prov_choice}): **{r0['Hạng']}** · {m_lbl} = {r0[m_col]:,.1f} VNĐ/kg "
+                f"({r0['Mức giảm sai số (%)']:+.1f}% so với Naive) · {r0['Kết luận kiểm định (α = 0.05)']}."
+            )
 
     plot_df = t1_df[t1_df["Mô hình"] != "Naive (Random Walk)"].sort_values("Mức giảm sai số (%)", ascending=True).copy()
     plot_df["Nhóm hiển thị"] = np.where(
-        plot_df["Mô hình"] == "DeepVARX",
-        "DeepVARX (Mô hình đề xuất)",
-        plot_df["Nhóm đầu vào"],
+        plot_df["Mô hình"] == "DeepVARX_ImpNoise",
+        "DeepVARX_ImpNoise",
+        np.where(plot_df["Mô hình"] == "DeepVARX", "DeepVARX", plot_df["Nhóm đầu vào"]),
     )
     bar_colors = {
-        "DeepVARX (Mô hình đề xuất)": "#1d4ed8",
+        "DeepVARX_ImpNoise": "#15803d",
+        "DeepVARX": "#1d4ed8",
         "Nội sinh (Y) + Ngoại sinh (X)": "#60a5fa",
         "Chỉ dùng nội sinh (Y)": "#94a3b8",
     }
@@ -329,7 +341,7 @@ with tab1:
         orientation="h",
         color_discrete_map=bar_colors,
         labels={"Mức giảm sai số (%)": "Mức giảm sai số so với Naive (%)", "Mô hình": "Mô hình", "Nhóm hiển thị": "Phân nhóm"},
-        height=340,
+        height=360,
     )
     fig_bar.add_vline(x=0.0, line_dash="dash", line_color="black")
     fig_bar.update_layout(
@@ -343,10 +355,10 @@ with tab2:
     st.subheader("2. So sánh Trực tiếp Giữa 2 Mô hình")
 
     c_m1, c_m2, c_prov, c_loss = st.columns([3, 3, 2, 2])
-    def_m1 = models_avail.index("DeepVARX") if "DeepVARX" in models_avail else 0
+    def_m1 = models_avail.index("DeepVARX_ImpNoise") if "DeepVARX_ImpNoise" in models_avail else (models_avail.index("DeepVARX") if "DeepVARX" in models_avail else 0)
     m1_pick = c_m1.selectbox("Mô hình 1", models_avail, index=def_m1)
     remain_names = [m for m in models_avail if m != m1_pick]
-    def_m2 = remain_names.index("VARX") if "VARX" in remain_names else (remain_names.index("VAR") if "VAR" in remain_names else 0)
+    def_m2 = remain_names.index("VARX") if "VARX" in remain_names else (remain_names.index("DeepVARX") if "DeepVARX" in remain_names else 0)
     m2_pick = c_m2.selectbox("Mô hình 2 (Đối chứng)", remain_names, index=def_m2)
     prov_pick = c_prov.selectbox("Khu vực", avail_provinces, key="tab2_prov")
     loss_pick = c_loss.selectbox("Hàm mất mát", ["mse", "mae"],
@@ -452,10 +464,11 @@ with tab3:
 
     def _hl_mat_deepvarx(df_mat):
         styles = pd.DataFrame("", index=df_mat.index, columns=df_mat.columns)
-        if "DeepVARX" in styles.index:
-            styles.loc["DeepVARX", :] = "background-color: #eaf2fb; font-weight: 600"
-        if "DeepVARX" in styles.columns:
-            styles.loc[:, "DeepVARX"] = "background-color: #eaf2fb; font-weight: 600"
+        for key_m, bg in (("DeepVARX", "#eaf2fb"), ("DeepVARX_ImpNoise", "#eaf4ee")):
+            if key_m in styles.index:
+                styles.loc[key_m, :] = f"background-color: {bg}; font-weight: 600"
+            if key_m in styles.columns:
+                styles.loc[:, key_m] = f"background-color: {bg}; font-weight: 600"
         return styles
 
     st.dataframe(mat_stat.style.apply(_hl_mat_deepvarx, axis=None), width="stretch")
@@ -473,47 +486,46 @@ with tab3:
 
 # =============================================================================== TAB 4
 with tab4:
-    st.subheader("4. Đối chứng Kiểm soát đa Seed (Tầng 2)")
-    t2_dm_path = Path("grid_search_export/tier2_controlled_dm_per_seed.csv")
-    if t2_dm_path.exists():
+    st.subheader("4. Kiểm định Diebold–Mariano Chính thức (Newey–West HAC + HLN)")
+    dm_hac_path = RESULTS_DIR / "dm_tests.csv"
+    if dm_hac_path.exists():
         st.caption(
-            "Mỗi seed phản ánh một quỹ đạo khởi tạo trọng số ngẫu nhiên (42, 123, 456, 789, 2024); "
-            "bảng dưới tổng hợp kết quả kiểm định DM theo từng cặp seed × tỉnh (DM > 0 nghĩa là mô hình đề xuất có tổn thất thấp hơn)."
+            "Kiểm định Diebold–Mariano (Newey–West HAC + HLN) trên chuỗi mất mát trung bình theo ngày "
+            "của `DeepVARX` và `DeepVARX_ImpNoise` đối chiếu với các mô hình còn lại (`hln_stat < 0` nghĩa là Mô hình A có mất mát thấp hơn Mô hình B)."
         )
-        t2_dm = pd.read_csv(t2_dm_path)
-        pairs_t2 = t2_dm["pair"].unique().tolist()
-        f1, f2 = st.columns([3, 1])
-        pick_pair = f1.selectbox("Cặp đối chứng (Tầng 2)", pairs_t2, key="t2_dm_pair")
-        pick_loss = f2.selectbox("Hàm mất mát", ["mse", "mae"], key="t2_dm_loss")
-
-        cons_rows = []
-        for p_name in pairs_t2:
-            sub_c = t2_dm[(t2_dm["pair"] == p_name) & (t2_dm["loss"] == pick_loss)]
-            target_win = p_name.split(" vs ")[-1]
-            n_tot = len(sub_c)
-            n_win = int((sub_c["better"] == target_win).sum())
-            n_sig = int(((sub_c["better"] == target_win) & (sub_c["sig_05"] == True)).sum())
-            cons_rows.append({
-                "Cặp đối chứng": p_name,
-                "Mục đích kiểm chứng": sub_c["purpose"].iloc[0] if not sub_c.empty else "",
-                f"Số lượt {target_win} tốt hơn": f"{n_win}/{n_tot}",
-                "Có ý nghĩa (p < 0.05)": f"{n_sig}/{n_tot}",
-            })
-        st.dataframe(pd.DataFrame(cons_rows), width="stretch", hide_index=True)
-
-        sub_show = t2_dm[(t2_dm["pair"] == pick_pair) & (t2_dm["loss"] == pick_loss)].copy()
-        stat_col = "dm_stat" if "dm_stat" in sub_show.columns else "hln_stat"
-        sub_show["p_fmt"] = sub_show["p_value"].apply(fmt_p_val)
+        v3_df = pd.read_csv(dm_hac_path)
+        loss_opts = [x for x in ("MSE", "MAE", "Joint_NLL", "Energy_Score") if x in v3_df["loss"].unique()]
+        loss_pick_v3 = st.selectbox("Hàm mất mát", loss_opts, key="v3_dm_loss")
+        sub_v3 = v3_df[v3_df["loss"] == loss_pick_v3].copy()
+        sub_v3["p_fmt"] = sub_v3["p_two_sided"].apply(fmt_p_val)
+        sub_v3["sig_5pct"] = sub_v3["p_two_sided"] < 0.05
         st.dataframe(
-            sub_show[["seed", "province", stat_col, "p_fmt", "better", "sig_05"]].rename(columns={
-                "seed": "Seed", "province": "Tỉnh", stat_col: "DM", "p_fmt": "p-value (DM)",
-                "better": "Mô hình tốt hơn", "sig_05": "Ý nghĩa (p < 0.05)",
-            }).style.format({"DM": "{:+.3f}"}),
+            sub_v3[[
+                "model_a", "model_b", "n_days", "hac_lag",
+                "mean_loss_a", "mean_loss_b", "mean_diff_a_minus_b", "hln_stat", "p_fmt", "sig_5pct", "better",
+            ]].rename(columns={
+                "model_a": "Mô hình A",
+                "model_b": "Mô hình B",
+                "n_days": "Số ngày",
+                "hac_lag": "HAC lag",
+                "mean_loss_a": "Loss TB (A)",
+                "mean_loss_b": "Loss TB (B)",
+                "mean_diff_a_minus_b": "Chênh lệch d̄ (A - B)",
+                "hln_stat": "HLN-DM stat",
+                "p_fmt": "p-value (2 phía)",
+                "sig_5pct": "Ý nghĩa (p < 0.05)",
+                "better": "Mô hình tốt hơn",
+            }).style.format({
+                "Loss TB (A)": "{:,.2f}",
+                "Loss TB (B)": "{:,.2f}",
+                "Chênh lệch d̄ (A - B)": "{:+,.2f}",
+                "HLN-DM stat": "{:+.3f}",
+            }),
             width="stretch",
             hide_index=True,
         )
     else:
-        st.info("Chưa có dữ liệu đối chứng đa seed Tầng 2.")
+        st.info("Chưa có tệp `data/results/dm_tests.csv`.")
 
 # =============================================================================== TAB 5
 with tab5:
