@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -17,9 +18,9 @@ from modules.common_metrics import (
     dm_test_from_losses,
     evaluate_mixture_probabilistic,
 )
-from modules.models.deepvar_model import DEEPVAR_CONFIG, build_faithful_tensors, fit_eval_faithful_seed
-from modules.models.deepvarx_model import DEEPVARX_CONFIG
-from modules.models.lstm_model import LSTM_CONFIG, build_lstm_train_test_tensors, fit_eval_lstm_seed
+from modules.dl_config import ACTIVE as DEFAULT_DL_SCENARIO, get_all_dl_configs
+from modules.models.deepvar_model import build_faithful_tensors, fit_eval_faithful_seed
+from modules.models.lstm_model import build_lstm_train_test_tensors, fit_eval_lstm_seed
 from modules.models.var_model import VAR_CONFIG, run_var_pipeline, select_var_order_rocv
 from modules.models.varx_model import VARX_CONFIG, run_varx_pipeline, select_varx_order_rocv
 
@@ -53,7 +54,13 @@ def fit(tensors, cfg, seed, checkpoint=None):
     )
 
 
-def main(out: Path, overwrite: bool = False):
+def main(out: Path, overwrite: bool = False, scenario: Optional[str] = None):
+    sc = scenario or DEFAULT_DL_SCENARIO
+    neural = get_all_dl_configs(sc)
+    if sc in {"shared_tuned", "per_model"} and any(
+        not cfg.get("fixed_epochs") for cfg in neural
+    ):
+        raise ValueError(f"Run tuning for {sc} with all deep models before benchmarking.")
     if out.exists():
         if not overwrite:
             raise FileExistsError(f"Output directory exists: {out}. Pass --overwrite to replace.")
@@ -72,18 +79,6 @@ def main(out: Path, overwrite: bool = False):
     folds = [(len(train) - j * block, len(train) - (j - 1) * block)
              for j in range(n_folds, 0, -1)]
 
-    deepvarx_imp_cfg = {
-        **DEEPVARX_CONFIG,
-        "model_name": "DeepVARX_ImpNoise",
-        "config_id": "GaussianVecLSTM_Faithful_ImpNoise_L20_H32",
-        "use_imp_noise": True,
-    }
-    neural = [
-        {**LSTM_CONFIG, "use_imp_noise": False},
-        {**DEEPVAR_CONFIG, "use_imp_noise": False},
-        {**DEEPVARX_CONFIG, "use_imp_noise": False},
-        deepvarx_imp_cfg,
-    ]
     for cfg in [VARX_CONFIG, *neural]:
         for key in ("train_end", "date_col", "endog_cols", "imputed_flag_cols", "l_max", "province_labels"):
             assert cfg[key] == VAR_CONFIG[key], (cfg["model_name"], key)
@@ -115,6 +110,9 @@ def main(out: Path, overwrite: bool = False):
     # contain only that fold's validation dates, never the historical Test.
     for base in neural:
         name = base["model_name"]
+        if base.get("fixed_epochs") and base.get("epochs") is not None:
+            chosen[name] = {**base, "epochs": int(base["epochs"]), "constant_lr": True, "fixed_epochs": True}
+            continue
         records = []
         for fold, (a, b) in enumerate(folds, 1):
             fold_cfg = {**base, "train_end": train.date.iloc[a-1], "constant_lr": True,
@@ -306,6 +304,7 @@ def main(out: Path, overwrite: bool = False):
         "run_id": run_id,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "output_dir": str(out.resolve()),
+        "dl_scenario": sc,
         "dataset": str(source.resolve()),
         "dataset_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "selected_orders": {"VAR": {"p": int(p)}, "VARX": {"p": int(p_x), "q": int(q_x)}},
@@ -325,4 +324,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("benchmark_v3_final"))
     parser.add_argument("--overwrite", action="store_true")
-    main(parser.parse_args().output, overwrite=parser.parse_args().overwrite)
+    parser.add_argument("--scenario", type=str, default=None,
+                        help="DL scenario name from modules/dl_config.py")
+    args = parser.parse_args()
+    main(args.output, overwrite=args.overwrite, scenario=args.scenario)

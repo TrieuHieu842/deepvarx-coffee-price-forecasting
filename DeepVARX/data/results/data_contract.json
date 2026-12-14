@@ -1,5 +1,5 @@
 {
-  "dataset": "D:\\TLCN\\gd4_mohinh\\data\\data_daily_clean_v3.csv",
+  "dataset": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
   "sha256": "2ef44541d1f87c713b8e3e414f7f17b1f52188c723e7ab99f8dd23704e2d7ee5",
   "dates": [
     "2013-01-01",

@@ -1,0 +1,339 @@
+{
+  "VAR": {
+    "model_name": "VAR",
+    "config_id": "VAR_CausalMasked",
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\VAR",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "auto_select_order": false,
+    "p_candidates": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "rocv_n_folds": 5,
+    "rocv_val_days": 200,
+    "p": 2,
+    "trend": "c"
+  },
+  "VARX": {
+    "model_name": "VARX",
+    "config_id": "VARX_CausalMasked",
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\VARX",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "exog_cols": [
+      "ret_london",
+      "ret_arabica",
+      "ret_brent",
+      "ret_dxy",
+      "ret_usd_vnd",
+      "sin_day_of_year"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "auto_select_order": false,
+    "p_candidates": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "q_candidates": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "rocv_n_folds": 5,
+    "rocv_val_days": 200,
+    "p": 4,
+    "q": 1,
+    "penalty": "none",
+    "alpha": 0.1,
+    "trend": "c",
+    "exog_lag_mode": "past_only"
+  },
+  "LSTM": {
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "seeds": [
+      42,
+      102,
+      202,
+      302,
+      402
+    ],
+    "model_name": "LSTM",
+    "config_id": "LSTM_shared_tuned_L20_H32_Ly1_D0.1_E11",
+    "checkpoint_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\LSTM\\checkpoints",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\LSTM",
+    "include_exog": false,
+    "use_imp_noise": false,
+    "seq_len": 20,
+    "hidden": 32,
+    "layers": 1,
+    "dropout": 0.1,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "grad_clip": 1.0,
+    "batch": 32,
+    "epochs": 11,
+    "lr_patience": 7,
+    "early_stop_patience": 15,
+    "save_checkpoint": true,
+    "constant_lr": true,
+    "fixed_epochs": true
+  },
+  "DeepVAR": {
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "seeds": [
+      42,
+      102,
+      202,
+      302,
+      402
+    ],
+    "model_name": "DeepVAR",
+    "config_id": "DeepVAR_shared_tuned_L20_H32_Ly1_D0.1_R2_E11",
+    "checkpoint_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVAR\\checkpoints",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVAR",
+    "exog_cols": [],
+    "include_exog": false,
+    "use_imp_noise": false,
+    "seq_len": 20,
+    "layers": 1,
+    "hidden": 32,
+    "rank": 2,
+    "dropout": 0.1,
+    "sigma_init": 1.0,
+    "sigma_minimum": 0.001,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "clip_gradient": 1.0,
+    "batch": 32,
+    "epochs": 11,
+    "lr_patience": 7,
+    "early_stop_patience": 18,
+    "save_best_checkpoint": true,
+    "constant_lr": true,
+    "fixed_epochs": true
+  },
+  "DeepVARX": {
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "seeds": [
+      42,
+      102,
+      202,
+      302,
+      402
+    ],
+    "model_name": "DeepVARX",
+    "config_id": "DeepVARX_shared_tuned_L20_H32_Ly1_D0.1_R2_E11",
+    "checkpoint_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVARX\\checkpoints",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVARX",
+    "exog_cols": [
+      "ret_london",
+      "ret_arabica",
+      "ret_brent",
+      "ret_dxy",
+      "ret_usd_vnd",
+      "sin_day_of_year"
+    ],
+    "include_exog": true,
+    "use_imp_noise": false,
+    "seq_len": 20,
+    "layers": 1,
+    "hidden": 32,
+    "rank": 2,
+    "dropout": 0.1,
+    "sigma_init": 1.0,
+    "sigma_minimum": 0.001,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "clip_gradient": 1.0,
+    "batch": 32,
+    "epochs": 11,
+    "lr_patience": 7,
+    "early_stop_patience": 18,
+    "save_best_checkpoint": true,
+    "constant_lr": true,
+    "fixed_epochs": true
+  },
+  "DeepVARX_ImpNoise": {
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "date_col": "date",
+    "train_end": "2022-09-06",
+    "val_frac": 0.15,
+    "l_max": 20,
+    "endog_cols": [
+      "price_dak_lak",
+      "price_lam_dồng",
+      "price_gia_lai",
+      "price_dak_nong"
+    ],
+    "imputed_flag_cols": [
+      "is_imputed_dak_lak",
+      "is_imputed_lam_dồng",
+      "is_imputed_gia_lai",
+      "is_imputed_dak_nong"
+    ],
+    "province_labels": [
+      "Đắk Lắk",
+      "Lâm Đồng",
+      "Gia Lai",
+      "Đắk Nông"
+    ],
+    "representation": "simple_return",
+    "seeds": [
+      42,
+      102,
+      202,
+      302,
+      402
+    ],
+    "model_name": "DeepVARX_ImpNoise",
+    "config_id": "DeepVARX_ImpNoise_shared_tuned_L20_H32_Ly1_D0.1_R2_E11",
+    "checkpoint_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVARX_ImpNoise\\checkpoints",
+    "output_dir": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\scenario_benchmarks\\shared_tuned\\DeepVARX_ImpNoise",
+    "exog_cols": [
+      "ret_london",
+      "ret_arabica",
+      "ret_brent",
+      "ret_dxy",
+      "ret_usd_vnd",
+      "sin_day_of_year"
+    ],
+    "include_exog": true,
+    "use_imp_noise": true,
+    "seq_len": 20,
+    "layers": 1,
+    "hidden": 32,
+    "rank": 2,
+    "dropout": 0.1,
+    "sigma_init": 1.0,
+    "sigma_minimum": 0.001,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "clip_gradient": 1.0,
+    "batch": 32,
+    "epochs": 11,
+    "lr_patience": 7,
+    "early_stop_patience": 18,
+    "save_best_checkpoint": true,
+    "constant_lr": true,
+    "fixed_epochs": true
+  }
+}

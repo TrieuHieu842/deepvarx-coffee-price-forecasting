@@ -34,55 +34,9 @@ from modules.common_metrics import (
     fit_variance_scale_tau,
 )
 from modules.data_quality import fit_masked_zscore, prepare_causal_splits, read_v3_exogenous
+from modules.dl_config import get_dl_config
 
-DEEPVAR_CONFIG: Dict[str, Any] = {
-    "model_name": "DeepVAR",
-    "config_id": "GaussianVecLSTM_Faithful_L20_H32",
-    "dataset_path": str(PROJECT_ROOT / "data" / "data_daily_clean_v3.csv"),
-    "checkpoint_dir": str(PROJECT_ROOT / "checkpoints" / "DeepVAR"),
-    "output_dir": str(PROJECT_ROOT / "outputs" / "DeepVAR"),
-    "date_col": "date",
-    "train_end": "2022-09-06",
-    "val_frac": 0.15,
-    "l_max": 20,
-    "endog_cols": [
-        "price_dak_lak",
-        "price_lam_dồng",
-        "price_gia_lai",
-        "price_dak_nong",
-    ],
-    "imputed_flag_cols": [
-        "is_imputed_dak_lak",
-        "is_imputed_lam_dồng",
-        "is_imputed_gia_lai",
-        "is_imputed_dak_nong",
-    ],
-    "exog_cols": [],
-    "province_labels": [
-        "Đắk Lắk",
-        "Lâm Đồng",
-        "Gia Lai",
-        "Đắk Nông",
-    ],
-    "representation": "simple_return",
-    "include_exog": False,
-    "seq_len": 20,
-    "layers": 1,
-    "hidden": 32,
-    "rank": 2,
-    "dropout": 0.1,
-    "sigma_init": 1.0,
-    "sigma_minimum": 1e-3,
-    "lr": 1e-3,
-    "weight_decay": 1e-4,
-    "clip_gradient": 1.0,
-    "batch": 32,
-    "epochs": 100,
-    "lr_patience": 7,
-    "early_stop_patience": 18,
-    "save_best_checkpoint": True,
-    "seeds": [42, 102, 202, 302, 402],
-}
+DEEPVAR_CONFIG: Dict[str, Any] = get_dl_config("DeepVAR")
 
 
 def set_reproducible_seed(seed: int, deterministic: bool = True) -> None:

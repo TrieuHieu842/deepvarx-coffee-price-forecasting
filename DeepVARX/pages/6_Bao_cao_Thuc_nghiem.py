@@ -1,5 +1,5 @@
 import importlib
-from pathlib import Path
+import json
 
 import numpy as np
 import pandas as pd
@@ -8,61 +8,66 @@ import streamlit as st
 
 import modules.data_utils
 import modules.model_specs
-import modules.result_manager
 
 importlib.reload(modules.data_utils)
 importlib.reload(modules.model_specs)
-importlib.reload(modules.result_manager)
 
+from modules.benchmark_reports import add_price_intervals, load_forecasts, select_report_run
+from modules.common_metrics import compute_point_metrics_full
 from modules.data_utils import metrics
 from modules.model_specs import ORDER
 from modules.stat_tests import ljung_box
-from modules.ui import require, setup_page
+from modules.ui import setup_page
 
 setup_page("6 · Báo cáo thực nghiệm", icon="")
 st.title("Trang 6 · Báo cáo thực nghiệm")
-st.caption("Đánh giá trên mức giá gốc (VNĐ/kg), dự báo 1 bước trên tập Historical Test trên cùng mask lợi suất thực (cả t và t−1 đều quan sát thật), biểu diễn đồng nhất Simple Return nhân quả.")
-if "results" not in st.session_state or not st.session_state["results"]:
-    res_loaded = modules.result_manager.load_all_saved_results()
-    if res_loaded:
-        st.session_state["results"] = res_loaded
-
-if "target" not in st.session_state:
-    st.session_state["target"] = "Giá cà phê mục tiêu"
-
-require(["results"], "Chưa có mô hình nào được huấn luyện. Hãy huấn luyện ở **Trang 5**.")
-res = st.session_state["results"]
-if not res:
-    st.warning("Chưa có mô hình nào được huấn luyện. Hãy huấn luyện ở **Trang 5**.")
+_, directory, _ = select_report_run("forecast")
+try:
+    forecasts = load_forecasts(directory)
+    scores = pd.read_csv(directory / "benchmark.csv").set_index("model")
+    configs = json.loads((directory / "locked_configs.json").read_text(encoding="utf-8"))
+    yearly_scores = pd.read_csv(directory / "yearly_comparison.csv")
+except (OSError, ValueError, KeyError) as exc:
+    st.error(f"Không đọc được bộ kết quả benchmark: {exc}")
     st.stop()
 
-names = [m for m in ORDER if m in res]
-missing = [m for m in ORDER if m not in res]
-if missing:
-    st.info("Chưa huấn luyện: " + ", ".join(missing) + ".")
-
-
-def _obs_df(df: pd.DataFrame) -> pd.DataFrame:
-    if "is_observed" in df.columns:
-        sub = df[df["is_observed"].astype(bool)]
-        if not sub.empty:
-            return sub
-    return df
-
-
-provs = sorted(res[names[0]]["pred"]["province"].unique())
-P = {m: _obs_df(res[m]["pred"]).assign(e=lambda x: x["y_true"] - x["y_pred"]) for m in names}
-
+names = ORDER
+provs = sorted(forecasts[names[0]]["province"].unique())
+P = {m: frame.loc[frame["is_observed"]].assign(e=lambda x: x["y_true"] - x["y_pred"])
+     for m, frame in forecasts.items()}
+st.caption(f"Dự báo một bước trên thang giá · {len(P[names[0]]):,} cặp quan sát hợp lệ.")
+res = {}
 for m in names:
-    if "sMAPE (%)" not in res[m]["metrics"] or "R²" not in res[m]["metrics"]:
-        obs_sub = _obs_df(res[m]["pred"])
-        by_m = pd.DataFrame([
-            {"province": e, **metrics(g["y_true"], g["y_pred"], g.get("y_prev"))}
-            for e, g in obs_sub.groupby("province")
-        ])
-        res[m]["by_prov"] = by_m
-        m_cols = [c for c in ["RMSE", "MAE", "MAPE (%)", "sMAPE (%)", "R²", "Đúng hướng (%)"] if c in by_m.columns]
-        res[m]["metrics"] = {k: float(by_m[k].mean()) for k in m_cols}
+    frame = forecasts[m]
+    row = scores.loc[m]
+    point = compute_point_metrics_full(frame["y_true"], frame["y_pred"], frame["y_prev"], frame["is_observed"])
+    by_province = pd.DataFrame([
+        {"province": province, **metrics(group["y_true"], group["y_pred"])}
+        for province, group in P[m].groupby("province")
+    ])
+    entry = {
+        "pred": frame,
+        "by_prov": by_province,
+        "metrics": {
+            "RMSE": row["RMSE"], "MAE": row["MAE"], "MAPE (%)": point["obs_MAPE"],
+            "R2_ret": row["R2_ret"], "Skill_RMSE (%)": row["Skill_RMSE_pct"],
+            "Đúng hướng (%)": row["DA_pct"],
+        },
+    }
+    seed_path = directory / m / "metrics_by_seed.csv"
+    if seed_path.exists():
+        seed_rmse = pd.read_csv(seed_path)["RMSE"]
+        entry["seed_summary"] = {
+            "n_seeds": len(seed_rmse), "RMSE_mean": seed_rmse.mean(), "RMSE_std": seed_rmse.std(),
+        }
+    if pd.notna(row["Joint_NLL_4D"]):
+        entry["prob_metrics"] = row[["Joint_NLL_4D", "Energy_Score_4D", "Coverage_90_pct"]].to_dict()
+        model_years = yearly_scores.loc[yearly_scores["model"] == m]
+        for metric in ("Marginal_NLL", "Width_90_vnd", "Winkler_90_vnd"):
+            valid = model_years.dropna(subset=[metric])
+            if not valid.empty:
+                entry["prob_metrics"][metric] = np.average(valid[metric], weights=valid["n_obs"])
+    res[m] = entry
 
 
 def avg_metrics(m):
@@ -76,16 +81,18 @@ tab1, tab2, tab3 = st.tabs(["Hiệu suất dự báo", "Đường dự báo", "P
 # =============================================================================== TAB 1
 with tab1:
     obs_first = P[names[0]]
-    naive_m_all = metrics(obs_first["y_true"], obs_first["y_prev"])
+    naive_m_all = compute_point_metrics_full(
+        obs_first["y_true"], obs_first["y_prev"], obs_first["y_prev"], obs_first["is_observed"],
+    )
     rows = []
     for m in names:
+        if m == "DeepVARX_ImpNoise":
+            continue
         mm = avg_metrics(m)
         ss = res[m].get("seed_summary") or {}
         single_disp = f"{ss['RMSE_mean']:,.2f} ± {ss['RMSE_std']:,.2f}" if ss.get("n_seeds", 1) > 1 else f"{mm['RMSE']:,.2f}"
         rows.append({
             "Mô hình": m,
-            "Cấu hình": res[m].get("config_id") or "–",
-            "Biểu diễn": "Simple Return",
             "RMSE": mm["RMSE"],
             "MAE": mm["MAE"],
             "RMSE (Single-Seed Mean ± Std)": single_disp,
@@ -97,25 +104,22 @@ with tab1:
 
     rows.append({
         "Mô hình": "Naive (tham chiếu)",
-        "Cấu hình": "Persistence",
-        "Biểu diễn": "Persistence",
-        "RMSE": naive_m_all["RMSE"],
-        "MAE": naive_m_all["MAE"],
-        "RMSE (Single-Seed Mean ± Std)": f"{naive_m_all['RMSE']:,.2f}",
-        "MAPE (%)": naive_m_all["MAPE (%)"],
-        "R²_ret": 0.0,
+        "RMSE": naive_m_all["obs_RMSE"],
+        "MAE": naive_m_all["obs_MAE"],
+        "RMSE (Single-Seed Mean ± Std)": "–",
+        "MAPE (%)": naive_m_all["obs_MAPE"],
+        "R²_ret": naive_m_all["R2_ret"],
         "Skill_RMSE (%)": 0.0,
-        "Đúng hướng (%)": np.nan,
+        "Đúng hướng (%)": naive_m_all["obs_DA"],
     })
     tbl = pd.DataFrame(rows)
 
     group_map_p6 = {
-        "DeepVARX_ImpNoise": "Học sâu xác suất (Y + X · ImpNoise)",
-        "DeepVARX": "Học sâu xác suất (Y + X)",
-        "DeepVAR": "Học sâu xác suất (chỉ Y)",
-        "LSTM": "Học sâu điểm (chỉ Y)",
-        "VARX": "Kinh tế lượng (Y + X)",
-        "VAR": "Kinh tế lượng (chỉ Y)",
+        "DeepVARX": "Học sâu xác suất có biến ngoại sinh",
+        "DeepVAR": "Học sâu xác suất",
+        "LSTM": "Học sâu dự báo điểm",
+        "VARX": "Kinh tế lượng có biến ngoại sinh",
+        "VAR": "Kinh tế lượng",
         "Naive (tham chiếu)": "Tham chiếu cơ sở",
     }
     tbl["Nhóm mô hình"] = tbl["Mô hình"].map(lambda m: group_map_p6.get(m, "Khác"))
@@ -126,19 +130,21 @@ with tab1:
     else:
         tbl["Cải thiện so với VAR (%)"] = np.nan
 
-    tbl = tbl.sort_values("RMSE", ascending=True).reset_index(drop=True)
-    tbl.insert(0, "Xếp hạng", [f"Hạng {i+1}" if r["Mô hình"] != "Naive (tham chiếu)" else "Cơ sở" for i, r in tbl.iterrows()])
+    non_naive = tbl["Mô hình"] != "Naive (tham chiếu)"
+    ranks = tbl.loc[non_naive, "RMSE"].rank(method="min").astype("Int64")
+    tbl.insert(0, "Xếp hạng", ranks.reindex(tbl.index).astype("string").fillna("—"))
+    tbl["_reference"] = ~non_naive
+    tbl = tbl.sort_values(["_reference", "RMSE"], ignore_index=True)
 
-    st.markdown(f"**Bảng 1 · Tổng hợp Dự báo Điểm chính thức trên Simple Return ({len(obs_first):,} ô lợi suất thật · {len(provs)} tỉnh)**")
+    st.markdown("**Bảng 1 · So sánh sai số dự báo điểm của các mô hình**")
+    st.caption("Với DeepVAR và DeepVARX, các chỉ số trong bảng được tính từ kỳ vọng của phân phối dự báo.")
     show_cols = [
-        "Xếp hạng", "Mô hình", "Nhóm mô hình", "Cấu hình",
+        "Xếp hạng", "Mô hình", "Nhóm mô hình",
         "RMSE", "MAE", "RMSE (Single-Seed Mean ± Std)",
         "MAPE (%)", "R²_ret", "Skill_RMSE (%)", "Đúng hướng (%)", "Cải thiện so với VAR (%)",
     ]
-    non_naive = tbl[tbl["Mô hình"] != "Naive (tham chiếu)"]
-    best_model = non_naive.iloc[0]["Mô hình"] if not non_naive.empty else None
     styled = tbl[show_cols].style.apply(
-        lambda r: [f"background-color: {BEST_HIGHLIGHT_COLOR}; font-weight: 600" if r["Mô hình"] == best_model else "" for _ in r],
+        lambda r: [f"background-color: {BEST_HIGHLIGHT_COLOR}; font-weight: 600" if r["Xếp hạng"] == "1" else "" for _ in r],
         axis=1,
     ).format({
         "RMSE": "{:,.2f}",
@@ -151,14 +157,54 @@ with tab1:
     }, na_rep="–")
     st.dataframe(styled, width="stretch", hide_index=True)
 
+    with st.expander("Thiết lập huấn luyện"):
+        settings = pd.DataFrame([
+            {
+                "Mô hình": model.replace("_ImpNoise", "–ImpNoise"),
+                "Bậc trễ nội sinh p": configs[model].get("p"),
+                "Bậc trễ ngoại sinh q": 0 if model == "VAR" else configs[model].get("q"),
+                "Cửa sổ đầu vào": configs[model].get("seq_len"),
+                "Số tầng LSTM": configs[model].get("layers"),
+                "Số đơn vị ẩn": configs[model].get("hidden"),
+                "Dropout": configs[model].get("dropout"),
+                "Tốc độ học": configs[model].get("lr"),
+                "Kích thước lô": configs[model].get("batch"),
+                "Số epoch": configs[model].get("epochs"),
+                "Hạng hiệp phương sai": configs[model].get("rank"),
+            }
+            for model in names
+        ])
+        for col in ("Bậc trễ nội sinh p", "Bậc trễ ngoại sinh q"):
+            settings[col] = settings[col].astype("Int64")
+        st.dataframe(settings, width="stretch", hide_index=True)
+
+    if {"DeepVARX", "DeepVARX_ImpNoise"} <= res.keys():
+        st.markdown("**Đối chứng xử lý nhãn nội suy**")
+        comparison = pd.DataFrame([
+            {
+                "Mô hình": label,
+                "RMSE": avg_metrics(model)["RMSE"],
+                "MAE": avg_metrics(model)["MAE"],
+                "Energy Score": (res[model].get("prob_metrics") or {}).get("Energy_Score_4D", np.nan),
+                "Coverage 90%": (res[model].get("prob_metrics") or {}).get("Coverage_90_pct", np.nan),
+            }
+            for model, label in (
+                ("DeepVARX", "DeepVARX"),
+                ("DeepVARX_ImpNoise", "DeepVARX–ImpNoise"),
+            )
+        ])
+        st.dataframe(comparison.style.format({
+            "RMSE": "{:,.2f}", "MAE": "{:,.2f}", "Energy Score": "{:,.2f}", "Coverage 90%": "{:.2f}%",
+        }, na_rep="–"),
+                     width="stretch", hide_index=True)
+
     # Bảng 2: Dự báo xác suất (DeepVAR, DeepVARX, DeepVARX_ImpNoise)
     prob_rows = []
-    for m in ("DeepVAR", "DeepVARX", "DeepVARX_ImpNoise"):
+    for m in ("DeepVAR", "DeepVARX"):
         if m in res and res[m].get("prob_metrics"):
             pm = res[m]["prob_metrics"]
             prob_rows.append({
                 "Mô hình": m,
-                "Cấu hình": res[m].get("config_id") or "–",
                 "Joint NLL": pm.get("Joint_NLL_4D", np.nan),
                 "Energy Score": pm.get("Energy_Score_4D", np.nan),
                 "Coverage 90%": pm.get("Coverage_90_pct", np.nan),
@@ -167,7 +213,12 @@ with tab1:
                 "Winkler 90% (VNĐ/kg)": pm.get("Winkler_90_vnd", np.nan),
             })
     if prob_rows:
-        st.markdown("**Bảng 2 · Đánh giá Dự báo Xác suất Đa biến (`GaussianVecLSTM · Faithful`, Raw 5-Seed Mixture)**")
+        st.markdown("**Bảng 2 · Đánh giá dự báo xác suất đa biến**")
+        full_dates = forecasts["DeepVARX"].groupby("date")["is_observed"].all().sum()
+        st.caption(
+            f"Joint NLL và Energy Score dùng {full_dates:,} mốc đủ bốn tỉnh. "
+            f"Độ bao phủ biên dùng {len(obs_first):,} cặp hợp lệ."
+        )
         st.dataframe(
             pd.DataFrame(prob_rows).style.format({
                 "Joint NLL": "{:.4f}",
@@ -181,35 +232,13 @@ with tab1:
             hide_index=True,
         )
 
-    # Phân tích lỗi theo năm (2022–2026)
-    with st.expander("Phân tích sai số theo từng năm (2022–2026 · Structural Break)", expanded=False):
-        yr_path = Path("data/results/yearly_comparison.csv")
-        if yr_path.exists():
-            yr_df = pd.read_csv(yr_path)
-            piv_yr = yr_df.pivot(index="model", columns="year", values="obs_RMSE")
-            piv_r2 = yr_df.pivot(index="model", columns="year", values="R2_ret")
-            st.markdown("**RMSE (VNĐ/kg) theo từng năm**")
-            st.dataframe(piv_yr.style.format("{:,.1f}"), width="stretch")
-            st.markdown("**R² trên lợi suất ($R^2_{\\text{ret}}$) theo từng năm**")
-            st.dataframe(piv_r2.style.format("{:+.4f}"), width="stretch")
-        else:
-            yr_rows = []
-            for m in names:
-                df_m = P[m].copy()
-                df_m["year"] = pd.to_datetime(df_m["date"]).dt.year
-                for yr, g in df_m.groupby("year"):
-                    rmse_y = float(np.sqrt(np.mean((g["y_true"] - g["y_pred"]) ** 2)))
-                    r_t = ((g["y_true"] - g["y_prev"]) / g["y_prev"]).to_numpy()
-                    r_p = ((g["y_pred"] - g["y_prev"]) / g["y_prev"]).to_numpy()
-                    ss_tot = float(np.sum((r_t - np.mean(r_t)) ** 2))
-                    r2_r = 1.0 - float(np.sum((r_t - r_p) ** 2)) / ss_tot if ss_tot > 1e-18 else 0.0
-                    yr_rows.append({"Mô hình": m, "Năm": int(yr), "RMSE (VNĐ/kg)": rmse_y, "R²_ret": r2_r})
-            if yr_rows:
-                yr_df = pd.DataFrame(yr_rows)
-                st.markdown("**RMSE (VNĐ/kg) theo từng năm**")
-                st.dataframe(yr_df.pivot(index="Mô hình", columns="Năm", values="RMSE (VNĐ/kg)").style.format("{:,.1f}"), width="stretch")
-                st.markdown("**R² trên lợi suất ($R^2_{\\text{ret}}$) theo từng năm**")
-                st.dataframe(yr_df.pivot(index="Mô hình", columns="Năm", values="R²_ret").style.format("{:+.4f}"), width="stretch")
+    with st.expander("Phân tích sai số theo năm"):
+        piv_yr = yearly_scores.pivot(index="model", columns="year", values="obs_RMSE")
+        piv_r2 = yearly_scores.pivot(index="model", columns="year", values="R2_ret")
+        st.markdown("**RMSE (VNĐ/kg) theo từng năm**")
+        st.dataframe(piv_yr.style.format("{:,.1f}"), width="stretch")
+        st.markdown("**R² trên lợi suất theo từng năm**")
+        st.dataframe(piv_r2.style.format("{:+.4f}"), width="stretch")
 
     c_bar1, c_bar2 = st.columns(2)
     with c_bar1:
@@ -260,7 +289,8 @@ with tab2:
         m: c.checkbox(m, value=m in ("VARX", "DeepVARX", "DeepVARX_ImpNoise"), key=f"show_{m}")
         for c, m in zip(cols[1:], names)
     }
-    show_pi90 = st.checkbox("Hiển thị khoảng dự báo 90% (DeepVAR / DeepVARX / DeepVARX_ImpNoise)", value=False, key="show_pi90")
+    show_pi90 = st.checkbox("Hiển thị khoảng dự báo biên 90% theo tỉnh", value=False,
+                           key="show_pi90", disabled=scope == "Trung bình các tỉnh")
 
     def series(m, col):
         raw_df_m = res[m]["pred"]
@@ -281,7 +311,9 @@ with tab2:
         if show[m]:
             s_ = series(m, "y_pred")
             fig.add_trace(go.Scatter(x=s_.index, y=s_, name=m, line=dict(width=1.4)))
-            if show_pi90 and m in pi_colors and {"pi90_lo", "pi90_hi"}.issubset(res[m]["pred"].columns):
+            if show_pi90 and scope != "Trung bình các tỉnh" and m in pi_colors:
+                add_price_intervals(res[m]["pred"], directory / m / "predictive_distribution.npz",
+                                    configs[m]["province_labels"])
                 lo = series(m, "pi90_lo")
                 hi = series(m, "pi90_hi")
                 fig.add_trace(go.Scatter(x=hi.index, y=hi, line=dict(width=0), showlegend=False, hoverinfo="skip"))

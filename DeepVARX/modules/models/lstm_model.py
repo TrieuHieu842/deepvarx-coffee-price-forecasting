@@ -23,51 +23,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from modules.common_metrics import compute_point_metrics_full, compute_province_metrics, compute_yearly_breakdown
 from modules.data_quality import fit_masked_zscore, prepare_causal_splits
+from modules.dl_config import get_dl_config
 
-LSTM_CONFIG: Dict[str, Any] = {
-    "model_name": "LSTM",
-    "config_id": "L20_H16_CausalMasked",
-    "dataset_path": str(PROJECT_ROOT / "data" / "data_daily_clean_v3.csv"),
-    "checkpoint_dir": str(PROJECT_ROOT / "checkpoints" / "LSTM"),
-    "output_dir": str(PROJECT_ROOT / "outputs" / "LSTM"),
-    "date_col": "date",
-    "train_end": "2022-09-06",
-    "val_frac": 0.15,
-    "l_max": 20,
-    "endog_cols": [
-        "price_dak_lak",
-        "price_lam_dồng",
-        "price_gia_lai",
-        "price_dak_nong",
-    ],
-    "imputed_flag_cols": [
-        "is_imputed_dak_lak",
-        "is_imputed_lam_dồng",
-        "is_imputed_gia_lai",
-        "is_imputed_dak_nong",
-    ],
-    "province_labels": [
-        "Đắk Lắk",
-        "Lâm Đồng",
-        "Gia Lai",
-        "Đắk Nông",
-    ],
-    "representation": "simple_return",
-    "include_exog": False,
-    "seq_len": 20,
-    "hidden": 16,
-    "layers": 1,
-    "dropout": 0.0,
-    "lr": 1e-3,
-    "weight_decay": 1e-4,
-    "grad_clip": 1.0,
-    "batch": 32,
-    "epochs": 100,
-    "lr_patience": 7,
-    "early_stop_patience": 15,
-    "save_checkpoint": True,
-    "seeds": [42, 102, 202, 302, 402],
-}
+LSTM_CONFIG: Dict[str, Any] = get_dl_config("LSTM")
 
 
 def set_reproducible_seed(seed: int, deterministic: bool = True) -> None:
@@ -107,11 +65,12 @@ class LSTMForecaster(nn.Module):
             batch_first=True,
             dropout=self.dropout if self.layers > 1 else 0.0,
         )
+        self.drop = nn.Dropout(self.dropout) if self.dropout > 0.0 else nn.Identity()
         self.head = nn.Linear(self.hidden, self.n_out)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h, _ = self.lstm(x)
-        return self.head(h[:, -1])
+        return self.head(self.drop(h[:, -1]))
 
 
 def build_lstm_train_test_tensors(

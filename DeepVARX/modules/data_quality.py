@@ -195,8 +195,13 @@ def build_quality_aware_returns(
                 age += 1
             return_age[t, k] = min(age, max_gap)
 
-    max_gap_in_data = int(np.max(gap_lengths)) if gap_lengths.size else 1
-    max_seen_gap = int(min(max_gap, max(1, max_gap_in_data)))
+    eligible_gap_mask = (~observed_level) & level_within_fit
+    max_gap_in_train = (
+        int(np.max(gap_lengths[eligible_gap_mask]))
+        if np.any(eligible_gap_mask)
+        else 1
+    )
+    max_seen_gap = int(min(max_gap, max(1, max_gap_in_train)))
     target_noise_var = np.zeros_like(y, dtype=np.float64)
     if compute_noise_var:
         error_var_by_gap = _simulated_linear_return_error_variance(

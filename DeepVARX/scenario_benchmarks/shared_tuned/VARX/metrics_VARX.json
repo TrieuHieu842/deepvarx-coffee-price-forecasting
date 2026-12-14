@@ -1,0 +1,25 @@
+{
+  "model": "VARX",
+  "config_id": "P4_Q1_CausalMasked",
+  "representation": "simple_return",
+  "p": 4,
+  "q": 1,
+  "n_params": 92,
+  "is_stable": true,
+  "n_train": 2505,
+  "n_test": 1083,
+  "n_eval_obs_cells": 3556,
+  "metrics": {
+    "RMSE": 1690.6407578709907,
+    "MAE": 928.0483634410881,
+    "MAPE (%)": 0.9258439534527642,
+    "sMAPE (%)": 0.9250361472229184,
+    "R²": 0.9966754257640028,
+    "R2_ret": 0.13781433582680658,
+    "Skill_RMSE (%)": 2.761203877700247,
+    "Đúng hướng (%)": 81.24045218454017,
+    "all_RMSE": 2312.251952577238
+  },
+  "seconds": 0.06774749999749474,
+  "evaluated_at": "2026-12-11 23:59:45"
+}

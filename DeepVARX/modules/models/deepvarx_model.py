@@ -12,63 +12,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from modules.dl_config import get_dl_config
 from modules.models.deepvar_model import evaluate_faithful_checkpoints, run_faithful_pipeline
 
-DEEPVARX_CONFIG: Dict[str, Any] = {
-    "model_name": "DeepVARX",
-    "config_id": "GaussianVecLSTM_Faithful_L20_H32",
-    "dataset_path": str(PROJECT_ROOT / "data" / "data_daily_clean_v3.csv"),
-    "checkpoint_dir": str(PROJECT_ROOT / "checkpoints" / "DeepVARX"),
-    "output_dir": str(PROJECT_ROOT / "outputs" / "DeepVARX"),
-    "date_col": "date",
-    "train_end": "2022-09-06",
-    "val_frac": 0.15,
-    "l_max": 20,
-    "endog_cols": [
-        "price_dak_lak",
-        "price_lam_dồng",
-        "price_gia_lai",
-        "price_dak_nong",
-    ],
-    "imputed_flag_cols": [
-        "is_imputed_dak_lak",
-        "is_imputed_lam_dồng",
-        "is_imputed_gia_lai",
-        "is_imputed_dak_nong",
-    ],
-    "exog_cols": [
-        "ret_london",
-        "ret_arabica",
-        "ret_brent",
-        "ret_dxy",
-        "ret_usd_vnd",
-        "sin_day_of_year",
-    ],
-    "province_labels": [
-        "Đắk Lắk",
-        "Lâm Đồng",
-        "Gia Lai",
-        "Đắk Nông",
-    ],
-    "representation": "simple_return",
-    "include_exog": True,
-    "seq_len": 20,
-    "layers": 1,
-    "hidden": 32,
-    "rank": 2,
-    "dropout": 0.1,
-    "sigma_init": 1.0,
-    "sigma_minimum": 1e-3,
-    "lr": 1e-3,
-    "weight_decay": 1e-4,
-    "clip_gradient": 1.0,
-    "batch": 32,
-    "epochs": 100,
-    "lr_patience": 7,
-    "early_stop_patience": 18,
-    "save_best_checkpoint": True,
-    "seeds": [42, 102, 202, 302, 402],
-}
+DEEPVARX_CONFIG: Dict[str, Any] = get_dl_config("DeepVARX")
 
 
 def run_deepvarx_pipeline(

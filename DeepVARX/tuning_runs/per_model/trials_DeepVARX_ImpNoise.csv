@@ -1,0 +1,13 @@
+trial_id,model,seq_len,hidden,layers,dropout,lr,weight_decay,batch,rank,n_params,best_epoch,two_fold_rmse,rocv_rmse_mean,folds_completed,pruned,status,elapsed_sec
+0,DeepVARX_ImpNoise,5,32,2,0.0,0.001,0.001,32,2,14608,5,,196.55481948570537,5,False,ok,47.42
+1,DeepVARX_ImpNoise,10,16,2,0.2,0.003,0.001,64,4,4376,20,,198.9055425361192,5,False,ok,27.98
+2,DeepVARX_ImpNoise,20,64,2,0.1,0.001,0.0,16,1,53516,3,,195.07517234978067,5,False,ok,136.68
+3,DeepVARX_ImpNoise,20,64,2,0.1,0.003,0.001,64,4,54296,5,,198.85927472669658,5,False,ok,74.39
+4,DeepVARX_ImpNoise,15,32,2,0.0,0.003,0.001,16,1,14476,3,,199.73130554185946,5,False,ok,96.69
+5,DeepVARX_ImpNoise,15,32,1,0.0,0.003,0.0,16,2,6160,3,,195.21910901497205,5,False,ok,77.89
+6,DeepVARX_ImpNoise,10,64,2,0.1,0.0003,0.0001,16,4,54296,10,,195.98364920168706,5,False,ok,114.13
+7,DeepVARX_ImpNoise,20,16,2,0.2,0.0003,0.0,64,4,4376,30,,207.91840685631695,5,False,ok,33.1
+8,DeepVARX_ImpNoise,20,64,1,0.2,0.003,0.001,64,2,20496,5,,194.81033590401756,5,False,ok,41.84
+9,DeepVARX_ImpNoise,20,16,1,0.1,0.003,0.0,32,2,2064,10,,197.33667435945284,5,False,ok,41.13
+10,DeepVARX_ImpNoise,5,64,1,0.2,0.003,0.0,64,4,21016,5,,195.81401588678392,5,False,ok,26.81
+11,DeepVARX_ImpNoise,15,64,1,0.1,0.001,0.0,64,2,20496,10,,194.9373670855272,5,False,ok,35.91
