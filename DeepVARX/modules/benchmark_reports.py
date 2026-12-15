@@ -9,13 +9,13 @@ import streamlit as st
 
 from modules.common_metrics import _mixture_quantiles_90
 from modules.model_specs import ORDER
+from modules.project_paths import BENCHMARKS_DIR
 
 SCENARIOS = {
-    "shared_tuned": "KB2 · Cấu hình chung được tinh chỉnh",
-    "shared": "KB1 · Cấu hình chung gọn nhẹ",
-    "per_model": "KB3 · Cấu hình riêng theo mô hình",
+    "shared_tuned": "TH2 · Cấu hình chung được tinh chỉnh",
+    "shared": "TH1 · Cấu hình chung gọn nhẹ",
+    "per_model": "TH3 · Cấu hình riêng theo mô hình",
 }
-BASE_DIR = Path(__file__).resolve().parents[1] / "scenario_benchmarks"
 REFERENCE_COLS = ["date", "province", "y_true", "y_prev", "is_observed"]
 
 
@@ -29,16 +29,16 @@ def select_report_run(page: str) -> tuple[str, Path, dict]:
         st.session_state[state_key] = st.session_state[widget_key]
 
     scenario = st.selectbox(
-        "Kịch bản thực nghiệm", list(SCENARIOS), format_func=SCENARIOS.__getitem__,
+        "Trường hợp thực nghiệm", list(SCENARIOS), format_func=SCENARIOS.__getitem__,
         key=widget_key, on_change=update_selection,
     )
-    directory = BASE_DIR / scenario
+    directory = BENCHMARKS_DIR / scenario
     try:
         manifest = json.loads((directory / "run_manifest.json").read_text(encoding="utf-8"))
         if manifest["dl_scenario"] != scenario or not manifest["run_id"]:
             raise ValueError("Invalid run manifest.")
     except (OSError, ValueError, KeyError):
-        st.error("Kịch bản này chưa có hồ sơ benchmark hợp lệ.")
+        st.error("Trường hợp này chưa có hồ sơ benchmark hợp lệ.")
         st.stop()
     return scenario, directory, manifest
 

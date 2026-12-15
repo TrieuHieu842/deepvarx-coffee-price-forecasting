@@ -4,6 +4,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
 
+from modules.project_paths import REPORT_FIGURES_DIR
 
 plt.rcParams.update({
     "font.family": "serif",
@@ -129,7 +130,8 @@ def build_varx_diagram(out_path: Path):
 
 
 def main():
-    out_dir = Path(__file__).parent
+    out_dir = REPORT_FIGURES_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
     var_out = out_dir / "So_do_khoi_VAR.png"
     varx_out = out_dir / "So_do_khoi_VARX.png"
     build_var_diagram(var_out)

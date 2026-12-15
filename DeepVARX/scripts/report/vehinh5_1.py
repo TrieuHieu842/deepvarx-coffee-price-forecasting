@@ -9,30 +9,21 @@ Thay đổi so với bản cũ:
 4. In chẩn đoán độ lệch pha để kiểm tra dự báo có chỉ bám theo giá mốc trước hay không.
 """
 
-from pathlib import Path
-
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 import numpy as np
 import pandas as pd
 
+from modules.project_paths import BENCHMARKS_DIR, REPORT_FIGURES_DIR
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-BENCHMARK_PATH = Path("scenario_benchmarks") / "shared_tuned"
+
+BENCHMARK_PATH = BENCHMARKS_DIR / "shared_tuned"
 PROVINCE = "Đắk Lắk"
 START_DATE = pd.Timestamp("2024-04-01")
 END_DATE = pd.Timestamp("2024-05-31")
 MAX_GAP_DAYS = None  # None: nối liền mọi mốc hợp lệ (không đứt khúc); số nguyên: ngắt khi cách nhau quá số ngày đó
-OUTPUT = SCRIPT_DIR / "Hinh_5_1_Gia_du_bao_KB2.png"
-
-
-def find_benchmark():
-    for folder in (SCRIPT_DIR, *SCRIPT_DIR.parents):
-        benchmark = folder / BENCHMARK_PATH
-        if benchmark.is_dir():
-            return benchmark
-    raise FileNotFoundError(f"Không tìm thấy thư mục {BENCHMARK_PATH}.")
+OUTPUT = REPORT_FIGURES_DIR / "Hinh_5_1_Gia_du_bao_KB2.png"
 
 
 def load_province(path):
@@ -70,7 +61,7 @@ def format_price(value, _position):
 
 
 def main():
-    benchmark = find_benchmark()
+    benchmark = BENCHMARK_PATH
     varx_full = load_province(benchmark / "VARX" / "predictions_VARX.csv")
     deep_full = load_province(benchmark / "DeepVARX" / "predictions.csv")
 
@@ -196,6 +187,7 @@ def main():
             columnspacing=1.8,
         )
 
+        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(OUTPUT, dpi=300, facecolor="white")
         plt.close(fig)
 

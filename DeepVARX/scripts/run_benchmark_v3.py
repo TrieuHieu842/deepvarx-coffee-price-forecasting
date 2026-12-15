@@ -23,6 +23,7 @@ from modules.models.deepvar_model import build_faithful_tensors, fit_eval_faithf
 from modules.models.lstm_model import build_lstm_train_test_tensors, fit_eval_lstm_seed
 from modules.models.var_model import VAR_CONFIG, run_var_pipeline, select_var_order_rocv
 from modules.models.varx_model import VARX_CONFIG, run_varx_pipeline, select_varx_order_rocv
+from modules.project_paths import BENCHMARKS_DIR
 
 
 def save_json(path, value):
@@ -322,7 +323,7 @@ def main(out: Path, overwrite: bool = False, scenario: Optional[str] = None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("benchmark_v3_final"))
+    parser.add_argument("--output", type=Path, default=BENCHMARKS_DIR / "benchmark_v3_final")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--scenario", type=str, default=None,
                         help="DL scenario name from modules/dl_config.py")

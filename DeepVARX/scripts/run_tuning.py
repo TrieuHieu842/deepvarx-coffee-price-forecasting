@@ -22,6 +22,7 @@ from modules.dl_config import (
 )
 from modules.models.deepvar_model import build_faithful_tensors, fit_eval_faithful_seed
 from modules.models.lstm_model import build_lstm_train_test_tensors, fit_eval_lstm_seed
+from modules.project_paths import TUNING_DIR
 
 CANONICAL_IDX = {name: i for i, name in enumerate(DL_MODELS)}
 
@@ -610,7 +611,7 @@ def main() -> None:
     epoch_candidates = [int(x) for x in parse_csv_list(args.epochs)]
     confirm_seeds = [int(x) for x in parse_csv_list(args.confirm_seeds)]
 
-    out_dir = args.output if args.output is not None else Path("tuning_runs") / args.scenario
+    out_dir = args.output if args.output is not None else TUNING_DIR / args.scenario
     if out_dir.exists():
         if args.overwrite:
             shutil.rmtree(out_dir)

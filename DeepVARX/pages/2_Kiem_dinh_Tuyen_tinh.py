@@ -178,7 +178,8 @@ tab1, tab2, tab3 = st.tabs([
 
 # =============================================================================== TAB 1
 with tab1:
-    step_box("Kiểm định <b>ADF</b> (H₀: có nghiệm đơn vị) và <b>KPSS</b> (H₀: chuỗi dừng) trên tập TRAIN cho toàn bộ biến mục tiêu Y và ngoại sinh X.")
+    with st.expander("Cơ sở phương pháp: Kiểm định tính dừng ADF & KPSS", expanded=False):
+        st.caption("Kiểm định ADF (H₀: có nghiệm đơn vị) và KPSS (H₀: chuỗi dừng) trên tập TRAIN cho toàn bộ biến mục tiêu Y và ngoại sinh X.")
     lv = df.iloc[:train_n]
     stn = run_stationarity(lv, alpha)
     show = stn.copy()
@@ -227,8 +228,9 @@ with tab2:
     else:
         st.session_state["endog_granger_sig_pairs"] = 0
 
-    st.markdown(f"**(b) Phân tích tương quan Pearson và Spearman giữa X_{{t-{int(corr_lag)}}} và Y_t (trên chuỗi đã dừng tập TRAIN)**")
-    step_box("<b>Pearson</b> đo tương quan tuyến tính; <b>Spearman</b> đo tương quan đơn điệu phi tham số và ít nhạy với ngoại lai.")
+    st.markdown(f"**(b) Phân tích tương quan Pearson và Spearman giữa X_{{t-{int(corr_lag)}}} và Y_t**")
+    with st.expander("Giải thích chỉ số Pearson & Spearman", expanded=False):
+        st.caption("Pearson đo tương quan tuyến tính; Spearman đo tương quan đơn điệu phi tham số và ít nhạy với ngoại lai.")
     if not xcols:
         corr_tab = pd.DataFrame()
         st.info("Không có biến ngoại sinh X.")
@@ -268,7 +270,8 @@ with tab2:
 
 # =============================================================================== TAB 3
 with tab3:
-    step_box("<b>Granger Causality</b> (Granger, 1969) kiểm tra khả năng thông tin quá khứ của biến ngoại sinh X cải thiện dự báo chuỗi giá nội sinh Y trên các tỉnh.")
+    with st.expander("Cơ sở phương pháp: Nhân quả Granger", expanded=False):
+        st.caption("Granger Causality (Granger, 1969) kiểm tra khả năng thông tin quá khứ của biến ngoại sinh X cải thiện dự báo chuỗi giá nội sinh Y trên các tỉnh.")
     if not xcols:
         gr_tab, gr_mat, gr_details, prov_names_gr = pd.DataFrame(), pd.DataFrame(), {}, []
         st.info("Không có biến ngoại sinh X.")

@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.dates as mdates
@@ -7,9 +5,10 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter
 import pandas as pd
 
+from modules.project_paths import PROJECT_ROOT, REPORT_FIGURES_DIR
 
 def main():
-    df = pd.read_csv("data/data_daily_clean_v3.csv", parse_dates=["date"])
+    df = pd.read_csv(PROJECT_ROOT / "data" / "data_daily_clean_v3.csv", parse_dates=["date"])
     df = df.sort_values("date").set_index("date")
     df = df.loc["2013-01-01":"2021-03-25"]
 
@@ -56,7 +55,8 @@ def main():
             ax.xaxis.set_major_locator(mdates.YearLocator(2))
             ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 
-    fig.savefig(Path(__file__).with_name("Gia_4_Tinh_Rolling_Smooth.png"), dpi=300)
+    REPORT_FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    fig.savefig(REPORT_FIGURES_DIR / "Gia_4_Tinh_Rolling_Smooth.png", dpi=300)
     plt.close(fig)
 
 

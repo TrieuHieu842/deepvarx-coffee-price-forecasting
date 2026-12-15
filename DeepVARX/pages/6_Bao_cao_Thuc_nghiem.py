@@ -1,16 +1,9 @@
-import importlib
 import json
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-
-import modules.data_utils
-import modules.model_specs
-
-importlib.reload(modules.data_utils)
-importlib.reload(modules.model_specs)
 
 from modules.benchmark_reports import add_price_intervals, load_forecasts, select_report_run
 from modules.common_metrics import compute_point_metrics_full
@@ -75,8 +68,34 @@ def avg_metrics(m):
 
 
 BEST_HIGHLIGHT_COLOR = "#eaf4ee"
+MODEL_COLORS = {
+    "VAR": "#64748B",
+    "VARX": "#F59E0B",
+    "LSTM": "#8B5CF6",
+    "DeepVAR": "#EC4899",
+    "DeepVARX": "#2563EB",
+    "DeepVARX_ImpNoise": "#10B981",
+}
 
-tab1, tab2, tab3 = st.tabs(["Hiệu suất dự báo", "Đường dự báo", "Phân tích phần dư"])
+core_models = [m for m in names if m != "DeepVARX_ImpNoise"]
+best_pt_model = min(core_models, key=lambda m: avg_metrics(m)["RMSE"])
+best_pt = avg_metrics(best_pt_model)
+prob_models = [m for m in ("DeepVAR", "DeepVARX") if m in res and res[m].get("prob_metrics")]
+best_es_model = min(prob_models, key=lambda m: res[m]["prob_metrics"]["Energy_Score_4D"]) if prob_models else None
+
+k1, k2, k3, k4 = st.columns(4)
+k1.metric(f"Mô hình tốt nhất ({best_pt_model})", f"{best_pt['RMSE']:,.2f} VNĐ/kg")
+k2.metric("Giảm RMSE so với Naive", f"{best_pt['Skill_RMSE (%)']:+.2f}%")
+if best_es_model:
+    k3.metric(f"Energy Score tốt nhất ({best_es_model})", f"{res[best_es_model]['prob_metrics']['Energy_Score_4D']:,.2f}")
+else:
+    k3.metric("Energy Score tốt nhất", "–")
+if "DeepVARX" in res and res["DeepVARX"].get("prob_metrics"):
+    k4.metric("Độ bao phủ 90% (DeepVARX)", f"{res['DeepVARX']['prob_metrics']['Coverage_90_pct']:.2f}%")
+else:
+    k4.metric("Độ bao phủ 90%", "–")
+
+tab1, tab_prob, tab2, tab3 = st.tabs(["Dự báo điểm", "Dự báo xác suất & Đối chứng", "Đường dự báo", "Phân tích phần dư"])
 
 # =============================================================================== TAB 1
 with tab1:
@@ -178,60 +197,6 @@ with tab1:
             settings[col] = settings[col].astype("Int64")
         st.dataframe(settings, width="stretch", hide_index=True)
 
-    if {"DeepVARX", "DeepVARX_ImpNoise"} <= res.keys():
-        st.markdown("**Đối chứng xử lý nhãn nội suy**")
-        comparison = pd.DataFrame([
-            {
-                "Mô hình": label,
-                "RMSE": avg_metrics(model)["RMSE"],
-                "MAE": avg_metrics(model)["MAE"],
-                "Energy Score": (res[model].get("prob_metrics") or {}).get("Energy_Score_4D", np.nan),
-                "Coverage 90%": (res[model].get("prob_metrics") or {}).get("Coverage_90_pct", np.nan),
-            }
-            for model, label in (
-                ("DeepVARX", "DeepVARX"),
-                ("DeepVARX_ImpNoise", "DeepVARX–ImpNoise"),
-            )
-        ])
-        st.dataframe(comparison.style.format({
-            "RMSE": "{:,.2f}", "MAE": "{:,.2f}", "Energy Score": "{:,.2f}", "Coverage 90%": "{:.2f}%",
-        }, na_rep="–"),
-                     width="stretch", hide_index=True)
-
-    # Bảng 2: Dự báo xác suất (DeepVAR, DeepVARX, DeepVARX_ImpNoise)
-    prob_rows = []
-    for m in ("DeepVAR", "DeepVARX"):
-        if m in res and res[m].get("prob_metrics"):
-            pm = res[m]["prob_metrics"]
-            prob_rows.append({
-                "Mô hình": m,
-                "Joint NLL": pm.get("Joint_NLL_4D", np.nan),
-                "Energy Score": pm.get("Energy_Score_4D", np.nan),
-                "Coverage 90%": pm.get("Coverage_90_pct", np.nan),
-                "Marginal NLL": pm.get("Marginal_NLL", np.nan),
-                "Width 90% (VNĐ/kg)": pm.get("Width_90_vnd", np.nan),
-                "Winkler 90% (VNĐ/kg)": pm.get("Winkler_90_vnd", np.nan),
-            })
-    if prob_rows:
-        st.markdown("**Bảng 2 · Đánh giá dự báo xác suất đa biến**")
-        full_dates = forecasts["DeepVARX"].groupby("date")["is_observed"].all().sum()
-        st.caption(
-            f"Joint NLL và Energy Score dùng {full_dates:,} mốc đủ bốn tỉnh. "
-            f"Độ bao phủ biên dùng {len(obs_first):,} cặp hợp lệ."
-        )
-        st.dataframe(
-            pd.DataFrame(prob_rows).style.format({
-                "Joint NLL": "{:.4f}",
-                "Energy Score": "{:,.2f}",
-                "Coverage 90%": "{:.2f}%",
-                "Marginal NLL": "{:.4f}",
-                "Width 90% (VNĐ/kg)": "{:,.2f}",
-                "Winkler 90% (VNĐ/kg)": "{:,.2f}",
-            }, na_rep="–"),
-            width="stretch",
-            hide_index=True,
-        )
-
     with st.expander("Phân tích sai số theo năm"):
         piv_yr = yearly_scores.pivot(index="model", columns="year", values="obs_RMSE")
         piv_r2 = yearly_scores.pivot(index="model", columns="year", values="R2_ret")
@@ -280,6 +245,66 @@ with tab1:
         st.markdown("**MAPE (%)**")
         st.dataframe(pm_.style.format("{:.3f}").highlight_min(axis=1, color=BEST_HIGHLIGHT_COLOR), width="stretch")
 
+# =============================================================================== TAB XÁC SUẤT & ĐỐI CHỨNG
+with tab_prob:
+    prob_rows = []
+    for m in ("DeepVAR", "DeepVARX"):
+        if m in res and res[m].get("prob_metrics"):
+            pm = res[m]["prob_metrics"]
+            prob_rows.append({
+                "Mô hình": m,
+                "Joint NLL": pm.get("Joint_NLL_4D", np.nan),
+                "Energy Score": pm.get("Energy_Score_4D", np.nan),
+                "Coverage 90%": pm.get("Coverage_90_pct", np.nan),
+                "Marginal NLL": pm.get("Marginal_NLL", np.nan),
+                "Width 90% (VNĐ/kg)": pm.get("Width_90_vnd", np.nan),
+                "Winkler 90% (VNĐ/kg)": pm.get("Winkler_90_vnd", np.nan),
+            })
+    if prob_rows:
+        with st.container(border=True):
+            st.markdown("**Đánh giá dự báo xác suất đa biến**")
+            full_dates = forecasts["DeepVARX"].groupby("date")["is_observed"].all().sum()
+            st.caption(
+                f"Joint NLL và Energy Score dùng {full_dates:,} mốc đủ bốn tỉnh · "
+                f"Độ bao phủ biên dùng {len(obs_first):,} cặp hợp lệ."
+            )
+            st.dataframe(
+                pd.DataFrame(prob_rows).style.format({
+                    "Joint NLL": "{:.4f}",
+                    "Energy Score": "{:,.2f}",
+                    "Coverage 90%": "{:.2f}%",
+                    "Marginal NLL": "{:.4f}",
+                    "Width 90% (VNĐ/kg)": "{:,.2f}",
+                    "Winkler 90% (VNĐ/kg)": "{:,.2f}",
+                }, na_rep="–"),
+                width="stretch",
+                hide_index=True,
+            )
+
+    if {"DeepVARX", "DeepVARX_ImpNoise"} <= res.keys():
+        with st.container(border=True):
+            st.markdown("**Đối chứng xử lý nhãn nội suy**")
+            comparison = pd.DataFrame([
+                {
+                    "Mô hình": label,
+                    "RMSE": avg_metrics(model)["RMSE"],
+                    "MAE": avg_metrics(model)["MAE"],
+                    "Energy Score": (res[model].get("prob_metrics") or {}).get("Energy_Score_4D", np.nan),
+                    "Coverage 90%": (res[model].get("prob_metrics") or {}).get("Coverage_90_pct", np.nan),
+                }
+                for model, label in (
+                    ("DeepVARX", "DeepVARX"),
+                    ("DeepVARX_ImpNoise", "DeepVARX–ImpNoise"),
+                )
+            ])
+            st.dataframe(
+                comparison.style.format({
+                    "RMSE": "{:,.2f}", "MAE": "{:,.2f}", "Energy Score": "{:,.2f}", "Coverage 90%": "{:.2f}%",
+                }, na_rep="–"),
+                width="stretch",
+                hide_index=True,
+            )
+
 # =============================================================================== TAB 2
 with tab2:
     scope = st.selectbox("Phạm vi", ["Trung bình các tỉnh"] + provs)
@@ -310,7 +335,7 @@ with tab2:
     for m in names:
         if show[m]:
             s_ = series(m, "y_pred")
-            fig.add_trace(go.Scatter(x=s_.index, y=s_, name=m, line=dict(width=1.4)))
+            fig.add_trace(go.Scatter(x=s_.index, y=s_, name=m, line=dict(color=MODEL_COLORS.get(m), width=1.4)))
             if show_pi90 and scope != "Trung bình các tỉnh" and m in pi_colors:
                 add_price_intervals(res[m]["pred"], directory / m / "predictive_distribution.npz",
                                     configs[m]["province_labels"])
@@ -353,7 +378,7 @@ with tab3:
         fig_ts = go.Figure()
         for m in pick:
             df_r = resid_df(m)
-            fig_ts.add_trace(go.Scatter(x=df_r["date"], y=df_r["e"], name=m, line=dict(width=1.2)))
+            fig_ts.add_trace(go.Scatter(x=df_r["date"], y=df_r["e"], name=m, line=dict(color=MODEL_COLORS.get(m), width=1.2)))
         fig_ts.add_hline(y=0, line_dash="dash", line_color="gray")
         _tab3_layout(
             fig_ts,
@@ -368,7 +393,7 @@ with tab3:
         fig_hist = go.Figure()
         for m in pick:
             df_r = resid_df(m)
-            fig_hist.add_trace(go.Histogram(x=df_r["e"], name=m, opacity=0.55, nbinsx=50))
+            fig_hist.add_trace(go.Histogram(x=df_r["e"], name=m, marker_color=MODEL_COLORS.get(m), opacity=0.55, nbinsx=50))
         fig_hist.add_vline(x=0, line_dash="dash", line_color="gray")
         _tab3_layout(
             fig_hist,

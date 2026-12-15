@@ -1,4 +1,3 @@
-import importlib
 import json
 from pathlib import Path
 
@@ -7,18 +6,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import modules.data_utils
 import modules.dispatcher
-import modules.model_specs
 import modules.result_manager
-import modules.simple_return_runner
-
-importlib.reload(modules.data_utils)
-importlib.reload(modules.model_specs)
-importlib.reload(modules.result_manager)
-importlib.reload(modules.simple_return_runner)
 
 from modules.model_specs import ORDER, PROFILES, allocation
+from modules.project_paths import BENCHMARKS_DIR
 from modules.simple_return_runner import (
     DEFAULT_SEEDS,
     is_canonical_selection,
@@ -125,32 +117,31 @@ hp_locked = best_models.get(name, {})
 scenario_blocked = False
 if not is_linear:
     scenario_labels = {
-        "shared": "KB1 · Cấu hình chung định trước",
-        "shared_tuned": "KB2 · Cấu hình chung tinh chỉnh",
-        "per_model": "KB3 · Cấu hình riêng theo mô hình",
-        "default": "Đối chứng · Cấu hình v3",
+        "shared": "TH1 · Cấu hình chung gọn nhẹ",
+        "shared_tuned": "TH2 · Cấu hình chung được tinh chỉnh",
+        "per_model": "TH3 · Cấu hình riêng theo mô hình",
     }
     locked = st.session_state.get("locked_dl_scenario")
     scenario = locked
     confirm = False
     if locked is None and name == "LSTM":
         scenario = st.selectbox(
-            "Kịch bản siêu tham số", list(scenario_labels), index=1,
+            "Trường hợp siêu tham số", list(scenario_labels), index=1,
             format_func=scenario_labels.__getitem__, key="dl_scenario_choice",
         )
-        confirm = st.button("Xác nhận và khóa kịch bản", disabled=not is_canon)
+        confirm = st.button("Xác nhận và khóa trường hợp", disabled=not is_canon)
     elif locked is None:
-        st.info("Chọn và xác nhận kịch bản ở LSTM trước khi huấn luyện mô hình này.")
+        st.info("Chọn và xác nhận trường hợp ở LSTM trước khi huấn luyện mô hình này.")
     else:
         st.selectbox(
-            "Kịch bản siêu tham số", list(scenario_labels),
+            "Trường hợp siêu tham số", list(scenario_labels),
             index=list(scenario_labels).index(locked),
             format_func=scenario_labels.__getitem__,
             key="dl_scenario_locked_display", disabled=True,
         )
 
     if scenario is not None:
-        benchmark_dir = Path("scenario_benchmarks") / scenario
+        benchmark_dir = BENCHMARKS_DIR / scenario
         try:
             manifest = json.loads((benchmark_dir / "run_manifest.json").read_text(encoding="utf-8"))
             configs = json.loads((benchmark_dir / "locked_configs.json").read_text(encoding="utf-8"))
@@ -167,11 +158,11 @@ if not is_linear:
                 st.session_state["locked_dl_scenario"] = scenario
                 st.rerun()
         except (OSError, ValueError, KeyError) as exc:
-            st.error(f"Không đọc được kịch bản đã chạy: {exc}")
+            st.error(f"Không đọc được trường hợp đã chạy: {exc}")
             scenario = None
 
     if not is_canon:
-        st.info("Dùng bộ dữ liệu, biến và mốc Train chuẩn để huấn luyện theo kịch bản đã khóa.")
+        st.info("Dùng bộ dữ liệu, biến và mốc Train chuẩn để huấn luyện theo trường hợp đã khóa.")
     scenario_blocked = locked is None or scenario is None or not is_canon
 
 hp = dict(hp_locked)
@@ -303,17 +294,19 @@ def _build_session_raw_df(date_col: str) -> pd.DataFrame | None:
 
 
 # =============================================================================== KHỐI 3
-st.subheader("Cửa sổ huấn luyện")
-blocked = scenario_blocked or (name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected) or (not is_linear and not TORCH_OK)
-if name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected:
-    st.warning(f"Chưa có biến ngoại sinh nào được chọn ở Trang 4 cho {name}.")
+with st.container(border=True):
+    st.subheader("Cửa sổ huấn luyện")
+    blocked = scenario_blocked or (name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected) or (not is_linear and not TORCH_OK)
+    if name in ("VARX", "DeepVARX", "DeepVARX_ImpNoise") and not exog_selected:
+        st.warning(f"Chưa có biến ngoại sinh nào được chọn ở Trang 4 cho {name}.")
 
-run = st.button(f"Khởi chạy Huấn luyện {name}", type="primary", disabled=blocked)
-bar = st.progress(0.0)
-status_line = st.empty()
-term = st.empty()
-store = st.session_state.get("results") or {}
-prev = store.get(name)
+    run = st.button(f"Khởi chạy Huấn luyện {name}", type="primary", disabled=blocked)
+    bar = st.progress(0.0)
+    status_line = st.empty()
+    with st.expander("Nhật ký huấn luyện (Log)", expanded=False):
+        term = st.empty()
+    store = st.session_state.get("results") or {}
+    prev = store.get(name)
 
 if run:
     lines = []
@@ -382,20 +375,12 @@ elif prev is not None:
     bar.progress(1.0)
     status_line.caption(f"Trạng thái: Đã có kết quả lưu sẵn của **{name}**.")
     term.code(prev["log"], language="text")
-    ss = prev.get("seed_summary") or {}
     m = prev["metrics"]
-    n_obs_cells = int(ss.get("n_eval_obs_cells", 3556))
-    if ss.get("n_seeds", 1) > 1:
-        st.caption(
-            f"Kết quả đã lưu (Ensemble {ss['n_seeds']} seeds, {n_obs_cells:,} ô quan sát): "
-            f"RMSE `{m['RMSE']:,.2f}` · MAE `{m['MAE']:,.2f}` · MAPE `{m['MAPE (%)']:.3f}%` · DA `{m['Đúng hướng (%)']:.2f}%` "
-            f"(Single-seed `{ss['RMSE_mean']:,.2f} ± {ss['RMSE_std']:,.2f}`)"
-        )
-    else:
-        st.caption(
-            f"Kết quả đã lưu ({n_obs_cells:,} ô quan sát): RMSE `{m['RMSE']:,.2f}` · MAE `{m['MAE']:,.2f}` · "
-            f"MAPE `{m['MAPE (%)']:.3f}%` · DA `{m.get('Đúng hướng (%)', np.nan):.2f}%`"
-        )
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("RMSE (VNĐ/kg)", f"{m['RMSE']:,.2f}")
+    m2.metric("MAE (VNĐ/kg)", f"{m['MAE']:,.2f}")
+    m3.metric("R² (lợi suất)", f"{m['R2_ret']:+.4f}")
+    m4.metric("Đúng hướng (%)", f"{m.get('Đúng hướng (%)', np.nan):.2f}%")
 
 # =============================================================================== CHẨN ĐOÁN TRỰC QUAN SAU HUẤN LUYỆN
 cur_res = store.get(name)
@@ -470,8 +455,8 @@ if cur_res is not None:
                             ))
                             fig_ord.update_xaxes(dtick=1, title="Bậc trễ p")
                         fig_ord.update_layout(
-                            height=300, margin=dict(t=42, b=30, l=10, r=10),
-                            title=dict(text=f"Đường chọn bậc RO-CV ({name})", x=0, xanchor="left"),
+                            height=320, margin=dict(t=72, b=30, l=10, r=10),
+                            title=dict(text=f"Đường chọn bậc RO-CV ({name})", x=0, xanchor="left", y=0.96, yanchor="top"),
                             yaxis_title="RO-CV Val RMSE",
                             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
                         )

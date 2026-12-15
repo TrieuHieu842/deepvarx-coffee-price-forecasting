@@ -7,13 +7,6 @@ import streamlit as st
 
 CSS_PATH = Path(__file__).resolve().parents[1] / "assets" / "style.css"
 
-STEPS = [
-    ("df_clean_panel", "Trang 1 · Dữ liệu sạch"),
-    ("d", "Trang 2 · Kiểm định tuyến tính"),
-    ("evidence_nl", "Trang 3 · Đặc trưng phi tuyến (XGBoost)"),
-    ("packages", "Trang 4 · Tổng hợp & Chuẩn bị dữ liệu"),
-    ("results", "Trang 5 · Mô hình đã huấn luyện"),
-]
 _EV = ["evidence_lin", "evidence_endog", "evidence_nl", "base_set", "ext_set", "ext_sources",
        "packages", "pkg_meta", "export_paths", "results", "base_model"]
 DOWNSTREAM = {
@@ -36,31 +29,6 @@ def setup_page(title: str, icon: str = "") -> None:
         pass
     if CSS_PATH.exists():
         st.markdown(f"<style>{CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
-    sidebar_status()
-
-
-def sidebar_status() -> None:
-    with st.sidebar:
-        st.markdown("### Tiến độ")
-        is_wide = st.session_state.get("data_mode") == "wide"
-        for key, label in STEPS:
-            done = st.session_state.get(key) is not None
-            shown = "Trang 1 · Dữ liệu sạch (đa biến)" if (is_wide and key == "df_clean_panel") else label
-            status_tag = "Đã xong" if done else "Chưa xong"
-            st.markdown(f"- {shown}: `{status_tag}`")
-        if st.session_state.get("df_master") is not None:
-            st.divider()
-            if is_wide:
-                n_y = len(st.session_state.get("endog_cols") or [])
-                st.caption(f"Dạng Wide · Y₁: **{st.session_state.get('target')}** · {n_y} cột nội sinh")
-                if st.session_state.get("x_cols") is not None:
-                    st.caption(f"Ngoại sinh khả dụng: {len(st.session_state['x_cols'])} biến")
-            else:
-                st.caption(f"Y: **{st.session_state.get('target')}** · {len(st.session_state.get('ds_tinh') or [])} tỉnh")
-                if st.session_state.get("proxy_province"):
-                    st.caption(f"Tỉnh đại diện: **{st.session_state['proxy_province']}**")
-            if st.session_state.get("base_set") is not None:
-                st.caption(f"Biến ngoại sinh (X): {len(st.session_state['base_set'])} biến")
 
 
 def require(keys: list[str], hint: str) -> None:

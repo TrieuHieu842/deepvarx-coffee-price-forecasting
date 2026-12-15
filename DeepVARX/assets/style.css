@@ -8,9 +8,9 @@ div[data-testid="stMetric"] {
 }
 button[data-baseweb="tab"] { font-weight: 600; }
 .dv-step {
-    border-left: 4px solid #1d4ed8;
+    border-left: 4px solid #4B5563;
     padding: 6px 14px;
     margin: 6px 0 12px 0;
-    background: #eaf2fb;
+    background: #F8FAFC;
     border-radius: 0 8px 8px 0;
 }

@@ -1,11 +1,8 @@
-import importlib
-
 import numpy as np
 import pandas as pd
 import streamlit as st
 
 import modules.dispatcher
-importlib.reload(modules.dispatcher)
 
 from modules.data_utils import compute_d_map, difference, selective_difference
 from modules.feature_selection import vif_table
@@ -36,7 +33,7 @@ if not set(xcols) <= set(ev_lin.index) or not set(xcols) <= set(ev_nl.index) or 
     st.warning("Bằng chứng ở Trang 2/3 chưa đầy đủ hoặc không khớp định dạng mới. Hãy mở lại Trang 2 và Trang 3.")
     st.stop()
 
-st.caption("Tổng hợp bằng chứng kiểm định đa tỉnh từ Trang 1–3, lựa chọn tập biến ngoại sinh đầu vào thống nhất và đóng gói dữ liệu A/B/C.")
+st.caption("Tổng hợp bằng chứng kiểm định đa tỉnh từ Trang 1–3, lựa chọn tập biến ngoại sinh đầu vào thống nhất và đóng gói dữ liệu đầu vào theo biểu diễn Simple Return.")
 
 
 @st.cache_data(show_spinner="Đang tổng hợp tính dừng…")

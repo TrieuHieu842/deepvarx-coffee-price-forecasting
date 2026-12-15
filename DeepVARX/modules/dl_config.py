@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from modules.project_paths import PROJECT_ROOT, TUNING_DIR
 
 # Doi 1 dong nay de chon kich ban mac dinh:
 # "default" | "shared" | "shared_tuned" | "per_model"
@@ -170,7 +169,7 @@ _MODEL_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Cac kich ban cau hinh (co the ghi de truc tiep hoac nap tu tuning_runs/<ten>/locked_configs.json)
+# Cac kich ban cau hinh (co the ghi de truc tiep hoac nap tu experiments/tuning/<ten>/locked_configs.json)
 SCENARIOS: Dict[str, Dict[str, Any]] = {
     "default": {},
     "shared": {
@@ -237,7 +236,7 @@ def get_dl_config(model_name: str, scenario: Optional[str] = None) -> Dict[str, 
         cfg["config_id"] = f"{model_name}_SharedCompact_L20_H16_E11"
 
     if sc in {"shared_tuned", "per_model"}:
-        locked_path = PROJECT_ROOT / "tuning_runs" / sc / "locked_configs.json"
+        locked_path = TUNING_DIR / sc / "locked_configs.json"
         if locked_path.exists():
             locked_all = json.loads(locked_path.read_text(encoding="utf-8"))
             if model_name in locked_all:

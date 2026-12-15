@@ -1,8 +1,8 @@
-from pathlib import Path
 import pandas as pd
 
 from modules.models.var_model import VAR_CONFIG, select_var_order_rocv
 from modules.models.varx_model import VARX_CONFIG, select_varx_order_rocv
+from modules.project_paths import REPORT_TABLES_DIR
 
 
 def fmt_vn(val: float, decimals: int = 2) -> str:
@@ -53,14 +53,15 @@ def main():
     tbl_var = build_var_table(var_df, best_p)
     tbl_varx = build_varx_table(varx_df, best_px, best_qx)
 
-    out_dir = Path(__file__).parent
+    out_dir = REPORT_TABLES_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
     tbl_var.to_csv(out_dir / "bang_rocv_var.csv", index=False, encoding="utf-8-sig")
     tbl_varx.to_csv(out_dir / "bang_rocv_varx.csv", index=False, encoding="utf-8-sig")
 
     print("=== Bảng 1: Kết quả kiểm chứng mô hình VAR (p = 1..5) ===")
-    print(tbl_var.to_markdown(index=False))
+    print(tbl_var.to_string(index=False))
     print("\n=== Bảng 2: Kết quả kiểm chứng mô hình VARX (16 tổ hợp p, q) ===")
-    print(tbl_varx.to_markdown(index=False))
+    print(tbl_varx.to_string(index=False))
 
 
 if __name__ == "__main__":

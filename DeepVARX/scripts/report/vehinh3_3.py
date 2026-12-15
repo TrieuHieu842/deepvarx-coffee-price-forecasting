@@ -12,11 +12,12 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter
 import pandas as pd
 
+from modules.project_paths import BENCHMARKS_DIR, PROJECT_ROOT, REPORT_FIGURES_DIR
 
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data" / "data_daily_clean_v3.csv"
-CONTRACT = ROOT / "scenario_benchmarks" / "shared_tuned" / "data_contract.json"
-DEFAULT_OUTPUT = ROOT / "vesodo" / "Hinh_3_3_Gia_va_kiem_chung_cuon_chieu.png"
+
+DATA = PROJECT_ROOT / "data" / "data_daily_clean_v3.csv"
+CONTRACT = BENCHMARKS_DIR / "shared_tuned" / "data_contract.json"
+DEFAULT_OUTPUT = REPORT_FIGURES_DIR / "Hinh_3_3_Gia_va_kiem_chung_cuon_chieu.png"
 
 PROVINCES = ["Đắk Lắk", "Lâm Đồng", "Gia Lai", "Đắk Nông"]
 COLORS = ["#155679", "#b34c2a", "#41734b", "#6d457e"]

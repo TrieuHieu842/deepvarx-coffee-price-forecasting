@@ -13,7 +13,11 @@ from modules.common_metrics import (
 )
 from modules.models.deepvar_model import build_faithful_tensors, fit_eval_faithful_seed
 from modules.models.deepvarx_model import DEEPVARX_CONFIG
+from modules.project_paths import BENCHMARKS_DIR
 
+
+DEFAULT_LOCKED_CONFIGS = BENCHMARKS_DIR / "archive" / "benchmark_v3_run2" / "locked_configs.json"
+DEFAULT_OUTPUT = BENCHMARKS_DIR / "ablation_impnoise_3configs.csv"
 
 ABLATION_SPECS = [
     ("DeepVARX cơ sở", False, False),
@@ -37,7 +41,7 @@ def load_base_config(locked_configs_path: Path | None) -> dict:
 
 def main(
     output_path: Path,
-    locked_configs_path: Path | None = Path("benchmark_v3_run2/locked_configs.json"),
+    locked_configs_path: Path | None = DEFAULT_LOCKED_CONFIGS,
 ) -> None:
     torch.set_num_threads(1)
     cfg = load_base_config(locked_configs_path)
@@ -117,12 +121,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("data/results/ablation_impnoise_3configs.csv"),
+        default=DEFAULT_OUTPUT,
     )
     parser.add_argument(
         "--locked-configs",
         type=Path,
-        default=Path("benchmark_v3_run2/locked_configs.json"),
+        default=DEFAULT_LOCKED_CONFIGS,
     )
     args = parser.parse_args()
     main(args.output, args.locked_configs)

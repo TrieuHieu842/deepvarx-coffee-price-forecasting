@@ -54,10 +54,11 @@ def run_xgb_all(panel_, date_col_, entity_col_, target_, xcols_, d_, train_end_,
     return xgb_importance(frames, target_, xcols_, n_lags_)
 
 
-step_box(
-    "<b>XGBoost Feature Importance (Gain)</b> (Chen & Guestrin, 2016) bổ trợ cho phân tích tuyến tính (Pearson, Spearman, Granger) "
-    "nhằm nhận diện các biến có đóng góp phi tuyến hoặc tương tác trễ đa biến trên thị trường cà phê."
-)
+with st.expander("Cơ sở phương pháp: XGBoost Feature Importance", expanded=False):
+    st.caption(
+        "XGBoost Feature Importance (Gain) (Chen & Guestrin, 2016) bổ trợ cho phân tích tuyến tính (Pearson, Spearman, Granger) "
+        "nhằm nhận diện các biến có đóng góp phi tuyến hoặc tương tác trễ đa biến trên thị trường cà phê."
+    )
 n_lags = st.number_input("Số lag đưa vào XGBoost", 1, 30, 5)
 r2_gate = 0.10
 
