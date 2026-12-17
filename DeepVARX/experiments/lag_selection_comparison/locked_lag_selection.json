@@ -1,0 +1,146 @@
+{
+  "chosen_common_method": "ROCV",
+  "tied_methods_on_validation": [
+    "ROCV"
+  ],
+  "tie_break_applied": false,
+  "tie_break_rule": "If multiple methods tie on mean relative RMSE difference (or select identical configurations), prioritize ROCV because its criterion directly measures out-of-sample 1-step-ahead price RMSE.",
+  "validation_orders": {
+    "AIC": {
+      "VAR_p": 3,
+      "VARX_p": 4,
+      "VARX_q": 2
+    },
+    "BIC": {
+      "VAR_p": 1,
+      "VARX_p": 1,
+      "VARX_q": 1
+    },
+    "ROCV": {
+      "VAR_p": 2,
+      "VARX_p": 4,
+      "VARX_q": 1
+    }
+  },
+  "final_full_train_orders": {
+    "VAR_p": 2,
+    "VARX_p": 4,
+    "VARX_q": 1
+  },
+  "data_splits": {
+    "dataset_path": "D:\\TLCN\\deepvarx-coffee-price-forecasting\\DeepVARX\\data\\data_daily_clean_v3.csv",
+    "official_train_start": "2013-01-01",
+    "official_train_end": "2022-09-06",
+    "official_train_rows": 2526,
+    "selection_start": "2013-01-01",
+    "selection_end": "2021-11-30",
+    "selection_rows": 2326,
+    "validation_start": "2021-12-01",
+    "validation_end": "2022-09-06",
+    "validation_rows": 200,
+    "official_test_start": "2022-09-07",
+    "official_test_end": "2026-10-30",
+    "official_test_rows": 1083,
+    "l_max": 20
+  },
+  "ic_formula_assumptions": {
+    "likelihood": "Sum of K=4 independent Gaussian equation log-likelihoods under Masked OLS",
+    "d_per_eq": "intercept (1) + K*p (+ M*q for VARX)",
+    "m_per_eq": "d_per_eq + 1 (including equation error variance sigma_k^2)",
+    "n_k": "Number of observed return rows (both t and t-1 non-imputed) for equation k, held identical across all candidates"
+  },
+  "rocv_folds_pre_val": [
+    {
+      "fold": 1,
+      "fit_start": "2013-01-30",
+      "fit_end": "2018-01-30",
+      "val_start": "2018-01-31",
+      "val_end": "2018-11-06",
+      "n_train_target_days": 1305,
+      "n_val_days": 200
+    },
+    {
+      "fold": 2,
+      "fit_start": "2013-01-30",
+      "fit_end": "2018-11-06",
+      "val_start": "2018-11-07",
+      "val_end": "2019-08-13",
+      "n_train_target_days": 1505,
+      "n_val_days": 200
+    },
+    {
+      "fold": 3,
+      "fit_start": "2013-01-30",
+      "fit_end": "2019-08-13",
+      "val_start": "2019-08-14",
+      "val_end": "2020-05-19",
+      "n_train_target_days": 1705,
+      "n_val_days": 200
+    },
+    {
+      "fold": 4,
+      "fit_start": "2013-01-30",
+      "fit_end": "2020-05-19",
+      "val_start": "2020-05-20",
+      "val_end": "2021-02-23",
+      "n_train_target_days": 1905,
+      "n_val_days": 200
+    },
+    {
+      "fold": 5,
+      "fit_start": "2013-01-30",
+      "fit_end": "2021-02-23",
+      "val_start": "2021-02-24",
+      "val_end": "2021-11-30",
+      "n_train_target_days": 2105,
+      "n_val_days": 200
+    }
+  ],
+  "rocv_folds_full_train": [
+    {
+      "fold": 1,
+      "fit_start": "2013-01-30",
+      "fit_end": "2018-11-06",
+      "val_start": "2018-11-07",
+      "val_end": "2019-08-13",
+      "n_train_target_days": 1505,
+      "n_val_days": 200
+    },
+    {
+      "fold": 2,
+      "fit_start": "2013-01-30",
+      "fit_end": "2019-08-13",
+      "val_start": "2019-08-14",
+      "val_end": "2020-05-19",
+      "n_train_target_days": 1705,
+      "n_val_days": 200
+    },
+    {
+      "fold": 3,
+      "fit_start": "2013-01-30",
+      "fit_end": "2020-05-19",
+      "val_start": "2020-05-20",
+      "val_end": "2021-02-23",
+      "n_train_target_days": 1905,
+      "n_val_days": 200
+    },
+    {
+      "fold": 4,
+      "fit_start": "2013-01-30",
+      "fit_end": "2021-02-23",
+      "val_start": "2021-02-24",
+      "val_end": "2021-11-30",
+      "n_train_target_days": 2105,
+      "n_val_days": 200
+    },
+    {
+      "fold": 5,
+      "fit_start": "2013-01-30",
+      "fit_end": "2021-11-30",
+      "val_start": "2021-12-01",
+      "val_end": "2022-09-06",
+      "n_train_target_days": 2305,
+      "n_val_days": 200
+    }
+  ]
+}

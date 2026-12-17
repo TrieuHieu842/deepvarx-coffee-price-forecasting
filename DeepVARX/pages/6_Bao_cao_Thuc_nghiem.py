@@ -14,7 +14,7 @@ from modules.ui import setup_page
 
 setup_page("6 · Báo cáo thực nghiệm", icon="")
 st.title("Trang 6 · Báo cáo thực nghiệm")
-_, directory, _ = select_report_run("forecast")
+_, directory, _ = select_report_run("forecast", show_caption=False)
 try:
     forecasts = load_forecasts(directory)
     scores = pd.read_csv(directory / "benchmark.csv").set_index("model")
@@ -28,7 +28,6 @@ names = ORDER
 provs = sorted(forecasts[names[0]]["province"].unique())
 P = {m: frame.loc[frame["is_observed"]].assign(e=lambda x: x["y_true"] - x["y_pred"])
      for m, frame in forecasts.items()}
-st.caption(f"Dự báo một bước trên thang giá · {len(P[names[0]]):,} cặp quan sát hợp lệ.")
 res = {}
 for m in names:
     frame = forecasts[m]
@@ -76,24 +75,6 @@ MODEL_COLORS = {
     "DeepVARX": "#2563EB",
     "DeepVARX_ImpNoise": "#10B981",
 }
-
-core_models = [m for m in names if m != "DeepVARX_ImpNoise"]
-best_pt_model = min(core_models, key=lambda m: avg_metrics(m)["RMSE"])
-best_pt = avg_metrics(best_pt_model)
-prob_models = [m for m in ("DeepVAR", "DeepVARX") if m in res and res[m].get("prob_metrics")]
-best_es_model = min(prob_models, key=lambda m: res[m]["prob_metrics"]["Energy_Score_4D"]) if prob_models else None
-
-k1, k2, k3, k4 = st.columns(4)
-k1.metric(f"Mô hình tốt nhất ({best_pt_model})", f"{best_pt['RMSE']:,.2f} VNĐ/kg")
-k2.metric("Giảm RMSE so với Naive", f"{best_pt['Skill_RMSE (%)']:+.2f}%")
-if best_es_model:
-    k3.metric(f"Energy Score tốt nhất ({best_es_model})", f"{res[best_es_model]['prob_metrics']['Energy_Score_4D']:,.2f}")
-else:
-    k3.metric("Energy Score tốt nhất", "–")
-if "DeepVARX" in res and res["DeepVARX"].get("prob_metrics"):
-    k4.metric("Độ bao phủ 90% (DeepVARX)", f"{res['DeepVARX']['prob_metrics']['Coverage_90_pct']:.2f}%")
-else:
-    k4.metric("Độ bao phủ 90%", "–")
 
 tab1, tab_prob, tab2, tab3 = st.tabs(["Dự báo điểm", "Dự báo xác suất & Đối chứng", "Đường dự báo", "Phân tích phần dư"])
 

@@ -63,7 +63,7 @@ def build_lstm_diagram(out_path: Path):
     w, h, y = 2.75, 1.32, 0.26
     blocks = [
         (0.15,  "Tiền xử lý nội sinh", "Đồng bộ thời gian,\nforward-fill, Z-score",     "#F5F7FA", 1.0),
-        (3.45,  "Đầu vào chuỗi",       "Cửa sổ 4 tỉnh ($L=20$)\n$X_t \\in \\mathbb{R}^{20\\times 4}$", "#FFFFFF", 1.0),
+        (3.45,  "Đầu vào chuỗi",       "Bậc trễ nội sinh ($p=2$)\n$X_t \\in \\mathbb{R}^{2\\times 4}$", "#FFFFFF", 1.0),
         (6.75,  "Mạng LSTM",           "1 lớp LSTM ($H=32$)\n& lớp tuyến tính (MSE)",   "#EEF2F6", 1.15),
         (10.05, "Dự báo lợi suất",     "Lợi suất điểm 4 tỉnh\n$\\hat{r}_t$",             "#FFFFFF", 1.0),
         (13.35, "Quy đổi về giá",      "Quy đổi sang VNĐ/kg\nbằng giá neo $P_{t-1}$",    "#F5F7FA", 1.0),
@@ -92,7 +92,7 @@ def build_deepvar_diagram(out_path: Path):
     draw_box(ax, 0.15, y_mid, w, h, "Tiền xử lý nội sinh",
              "Đồng bộ thời gian,\nforward-fill, Z-score", fill="#F5F7FA")
     draw_box(ax, 3.65, y_mid, w, h, "Đầu vào chuỗi",
-             "Cửa sổ 4 tỉnh ($L=20$)\n$X_t \\in \\mathbb{R}^{20\\times 4}$", fill="#FFFFFF")
+             "Bậc trễ nội sinh ($p=2$)\n$X_t \\in \\mathbb{R}^{2\\times 4}$", fill="#FFFFFF")
     draw_box(ax, 7.15, y_mid, w, h, "Mạng LSTM",
              "1 lớp LSTM ($H=32$)\nDropout = 0,1", fill="#EEF2F6", lw=1.15)
 
@@ -148,12 +148,12 @@ def build_deepvarx_diagram(out_path: Path, imp_noise: bool = False):
     draw_box(ax, 0.15, y_top, w, h, "Tiền xử lý nội sinh",
              "Đồng bộ thời gian,\nforward-fill, Z-score", fill="#F5F7FA")
     draw_box(ax, 3.65, y_top, w, h, "Đầu vào nội sinh",
-             "Cửa sổ 4 tỉnh ($L=20$)\n$X_t \\in \\mathbb{R}^{20\\times 4}$", fill="#FFFFFF")
+             "Bậc trễ nội sinh ($p=4$)\n$X_t \\in \\mathbb{R}^{4\\times 4}$", fill="#FFFFFF")
 
     draw_box(ax, 0.15, y_bot, w, h, "Dữ liệu ngoại sinh",
              "Robusta, Arabica, Brent,\nDXY, USD/VND, sin(doy)", fill="#F2F4F7")
     draw_box(ax, 3.65, y_bot, w, h, "Đầu vào ngoại sinh",
-             "Chuỗi quá khứ ($L=20$)\n$Z_t \\in \\mathbb{R}^{20\\times 6}$", fill="#FFFFFF")
+             "Bậc trễ ngoại sinh ($q=1$)\n$Z_t \\in \\mathbb{R}^{4\\times 6}$ (giữ $t-1$)", fill="#FFFFFF")
 
     # Lõi LSTM
     draw_box(ax, 7.35, y_mid, w, h, "Mạng LSTM",

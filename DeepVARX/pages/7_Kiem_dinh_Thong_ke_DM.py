@@ -127,7 +127,7 @@ def test_deepvarx_seeds(path, reference: pd.DataFrame, varx_loss: pd.Series) -> 
 
 setup_page("7 · Kiểm định Diebold–Mariano", icon="")
 st.title("Trang 7 · Kiểm định Diebold–Mariano")
-scenario, directory, manifest = select_report_run("dm")
+scenario, directory, manifest = select_report_run("dm", show_caption=False)
 run_id = manifest["run_id"]
 
 try:
@@ -149,13 +149,6 @@ test_dates = reference["date"].nunique()
 valid_by_date = reference.groupby("date")["is_observed"].sum()
 full_dates = valid_by_date.index[valid_by_date == reference["province"].nunique()]
 daily_losses = daily_squared_losses(forecasts)
-st.caption(
-    f"Test: {test_dates:,} mốc · {valid_by_date.sum():,} cặp hợp lệ · "
-    f"{len(daily_losses):,} mốc có ít nhất một tỉnh hợp lệ · {len(full_dates):,} mốc đủ bốn tỉnh."
-)
-st.caption(
-    "DM hai phía (Newey–West, HLN). A − B < 0 nghĩa là A có mất mát thấp hơn."
-)
 
 main_tab, explore_tab = st.tabs(["Kiểm định chính", "Phân tích bổ sung"])
 

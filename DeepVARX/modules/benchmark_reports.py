@@ -9,37 +9,47 @@ import streamlit as st
 
 from modules.common_metrics import _mixture_quantiles_90
 from modules.model_specs import ORDER
-from modules.project_paths import BENCHMARKS_DIR
+from modules.project_paths import BENCHMARKS_PQ_DIR
 
 SCENARIOS = {
     "shared_tuned": "TH2 · Cấu hình chung được tinh chỉnh",
     "shared": "TH1 · Cấu hình chung gọn nhẹ",
     "per_model": "TH3 · Cấu hình riêng theo mô hình",
 }
+MAIN_LAG_DIRECTION = "Dir1_Linear"
+MAIN_LAG_LABEL = "Hướng chính · Từ VAR/VARX (p=2; p=4, q=1)"
 REFERENCE_COLS = ["date", "province", "y_true", "y_prev", "is_observed"]
 
 
-def select_report_run(page: str) -> tuple[str, Path, dict]:
-    """Share the report selection across pages without reusing a widget key."""
-    state_key = "report_scenario"
-    widget_key = f"{state_key}_{page}"
-    st.session_state[widget_key] = st.session_state.get(state_key, "shared_tuned")
+def select_report_run(page: str, show_caption: bool = True) -> tuple[str, Path, dict]:
+    """Share scenario selection across pages without reusing widget keys."""
+    sc_state_key = "report_scenario"
+    sc_widget_key = f"{sc_state_key}_{page}"
+    st.session_state[sc_widget_key] = st.session_state.get(sc_state_key, "shared_tuned")
 
-    def update_selection():
-        st.session_state[state_key] = st.session_state[widget_key]
+    def update_scenario():
+        st.session_state[sc_state_key] = st.session_state[sc_widget_key]
 
     scenario = st.selectbox(
         "Trường hợp thực nghiệm", list(SCENARIOS), format_func=SCENARIOS.__getitem__,
-        key=widget_key, on_change=update_selection,
+        key=sc_widget_key, on_change=update_scenario,
     )
-    directory = BENCHMARKS_DIR / scenario
+    directory = BENCHMARKS_PQ_DIR / f"{scenario}_{MAIN_LAG_DIRECTION}"
     try:
         manifest = json.loads((directory / "run_manifest.json").read_text(encoding="utf-8"))
-        if manifest["dl_scenario"] != scenario or not manifest["run_id"]:
+        if (
+            manifest["dl_scenario"] != scenario
+            or manifest.get("lag_direction") != MAIN_LAG_DIRECTION
+            or not manifest["run_id"]
+        ):
             raise ValueError("Invalid run manifest.")
     except (OSError, ValueError, KeyError):
         st.error("Trường hợp này chưa có hồ sơ benchmark hợp lệ.")
         st.stop()
+    if show_caption:
+        st.caption(
+            f"Mã lượt chạy: `{manifest['run_id']}` · {SCENARIOS[scenario]} · {MAIN_LAG_LABEL}"
+        )
     return scenario, directory, manifest
 
 

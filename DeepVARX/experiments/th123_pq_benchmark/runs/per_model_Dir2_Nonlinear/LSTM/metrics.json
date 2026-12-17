@@ -1,0 +1,12 @@
+{
+  "model": "LSTM",
+  "n_obs": 3556,
+  "RMSE": 1740.1439059155555,
+  "MAE": 1014.4762641878793,
+  "R2_ret": -0.0038194713430603766,
+  "Skill_RMSE_pct": -0.08601632428943962,
+  "DA_pct": 50.779101741521536,
+  "Joint_NLL_4D": NaN,
+  "Energy_Score_4D": NaN,
+  "Coverage_90_pct": NaN
+}

@@ -1,29 +1,18 @@
-"""Hình 5.1. Giá quan sát và giá dự báo tại Đắk Lắk trong KB2 (bản sửa).
-
-Thay đổi so với bản cũ:
-1. Ngắt đường theo MỘT quy tắc duy nhất: hai mốc đánh giá hợp lệ liền kề cách nhau
-   quá MAX_GAP_DAYS ngày thì không nối. Bản cũ chỉ ngắt ở dòng có is_observed = False,
-   còn ngày không có dòng nào trong CSV thì bị nối thẳng, tạo đoạn thẳng "giả".
-2. Thêm panel sai số (dự báo - quan sát) vì VARX và DeepVARX gần trùng nhau trên panel giá.
-3. Đệm trục x để điểm đầu/cuối không bị cắt.
-4. In chẩn đoán độ lệch pha để kiểm tra dự báo có chỉ bám theo giá mốc trước hay không.
-"""
-
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 import numpy as np
 import pandas as pd
 
-from modules.project_paths import BENCHMARKS_DIR, REPORT_FIGURES_DIR
+from modules.project_paths import BENCHMARKS_PQ_DIR, REPORT_FIGURES_DIR
 
 
-BENCHMARK_PATH = BENCHMARKS_DIR / "shared_tuned"
+BENCHMARK_PATH = BENCHMARKS_PQ_DIR / "shared_tuned_Dir1_Linear"
 PROVINCE = "Đắk Lắk"
 START_DATE = pd.Timestamp("2024-04-01")
 END_DATE = pd.Timestamp("2024-05-31")
 MAX_GAP_DAYS = None  # None: nối liền mọi mốc hợp lệ (không đứt khúc); số nguyên: ngắt khi cách nhau quá số ngày đó
-OUTPUT = REPORT_FIGURES_DIR / "Hinh_5_1_Gia_du_bao_KB2.png"
+OUTPUT = REPORT_FIGURES_DIR / "Hinh_5_1_Gia_du_bao_TH2.png"
 
 
 def load_province(path):
@@ -102,8 +91,8 @@ def main():
         (with_breaks(deep["y_pred"]), "DeepVARX", "#185880", "-", "^", 1.1, 2),
     )
     error_series = (
-        (with_breaks(varx["y_pred"] - varx["y_true"]), "VARX", "#A44F22", "s"),
-        (with_breaks(deep["y_pred"] - deep["y_true"]), "DeepVARX", "#185880", "^"),
+        (with_breaks(varx["y_true"] - varx["y_pred"]), "VARX", "#A44F22", "s"),
+        (with_breaks(deep["y_true"] - deep["y_pred"]), "DeepVARX", "#185880", "^"),
     )
 
     style = {
@@ -163,7 +152,7 @@ def main():
         ax.set_xlim(START_DATE - pad, END_DATE + pad)
 
         ax.set_ylabel("Giá thu mua (VNĐ/kg)")
-        ax_err.set_ylabel("Sai số (VNĐ/kg)")
+        ax_err.set_ylabel("Sai số y_t − ŷ_t (VNĐ/kg)")
         ax_err.set_xlabel("Ngày quan sát")
 
         ax_err.xaxis.set_major_locator(mdates.WeekdayLocator(byweekday=mdates.MO, interval=2))

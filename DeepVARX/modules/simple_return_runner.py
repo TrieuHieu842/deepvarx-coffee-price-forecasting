@@ -44,6 +44,26 @@ def _resolve_imp_col(ec: str) -> str:
     return ec.replace("price_", "is_imputed_", 1) if ec.startswith("price_") else f"is_imputed_{ec}"
 
 
+def _apply_lag_masks(
+    tensors: Dict[str, Any],
+    n_endog: int,
+    p_endog: Optional[int],
+    q_exog: Optional[int],
+) -> Dict[str, Any]:
+    """Zero out endogenous/exogenous lags older than (p_endog, q_exog) inside aligned tensor windows."""
+    seq_len = int(tensors["seq_len"])
+    for lag_val, start_ch, end_ch in ((p_endog, 0, n_endog), (q_exog, n_endog, None)):
+        if lag_val is None or int(lag_val) <= 0:
+            continue
+        k_lag = int(lag_val)
+        if k_lag < seq_len:
+            cut = seq_len - k_lag
+            for split_key in ("subtrain", "val", "test"):
+                if split_key in tensors and tensors[split_key]["X"].shape[0] > 0:
+                    tensors[split_key]["X"][:, :cut, start_ch:end_ch] = 0.0
+    return tensors
+
+
 def is_canonical_selection(name: str, endog_cols: List[str], exog_cols: List[str], train_end: Any) -> bool:
     """Return True iff the selected (Y, X, train_end) matches the locked 5-Fold RO-CV benchmark."""
     train_end_str = str(pd.Timestamp(train_end).date())
@@ -425,6 +445,9 @@ def run_official_model_simple_return(
     elif name == "LSTM":
         cfg = copy.deepcopy(LSTM_CONFIG)
         cfg.update(hp)
+        p_lag = int(hp["p"]) if hp.get("p") is not None else None
+        if p_lag is not None:
+            cfg["seq_len"] = p_lag
         if adaptive_mode:
             epochs_run = int(hp.get("dynamic_max_epochs", 60))
             full_fit_flag = False
@@ -519,6 +542,10 @@ def run_official_model_simple_return(
         cfg = copy.deepcopy(base_cfg)
         cfg.update(hp)
         use_exog = (list(exog_cols) if exog_cols else list(DEEPVARX_CONFIG["exog_cols"])) if include_exog else []
+        p_lag = int(hp["p"]) if hp.get("p") is not None else None
+        q_lag = int(hp["q"]) if (include_exog and hp.get("q") is not None and int(hp["q"]) > 0) else None
+        if p_lag is not None:
+            cfg["seq_len"] = p_lag if q_lag is None else max(p_lag, q_lag)
         rank_eff = 0 if len(endog_cols) <= 1 else min(int(cfg.get("rank", 2)), len(endog_cols))
 
         if adaptive_mode:
@@ -567,6 +594,8 @@ def run_official_model_simple_return(
             val_frac=val_frac_val,
             full_fit=full_fit_flag,
         )
+        if p_lag is not None or q_lag is not None:
+            ts = _apply_lag_masks(ts, n_endog=len(endog_cols), p_endog=p_lag, q_exog=q_lag)
         te_dates = pd.to_datetime(ts["test"]["target_dates"])
         te_lvl = ts["test"]["target_level"]
         te_anc = ts["test"]["anchor_level"]

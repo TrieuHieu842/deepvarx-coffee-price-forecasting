@@ -1,0 +1,13 @@
+{
+  "cutoff": "2022-09-06",
+  "epochs": 11,
+  "seeds": [
+    42,
+    102,
+    202,
+    302,
+    402
+  ],
+  "criterion": "Mean fold RMSE of ensemble price forecasts",
+  "test_used": false
+}

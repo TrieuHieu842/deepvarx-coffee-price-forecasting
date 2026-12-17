@@ -1,0 +1,9 @@
+direction,model,p,q,selected_epochs,train_rocv_rmse
+Dir1_LinearTransfer,LSTM,2,-,10,376.05267295174514
+Dir1_LinearTransfer,DeepVAR,2,-,3,375.87825986229524
+Dir1_LinearTransfer,DeepVARX,4,1,20,192.50421692284993
+Dir1_LinearTransfer,DeepVARX_ImpNoise,4,1,20,190.22291717769858
+Dir2_LSTM_Selected,LSTM,5,-,10,375.4797006398756
+Dir2_LSTM_Selected,DeepVAR,5,-,10,375.64742582242854
+Dir2_LSTM_Selected,DeepVARX,3,1,20,193.21938128713654
+Dir2_LSTM_Selected,DeepVARX_ImpNoise,3,1,20,190.50682504486696

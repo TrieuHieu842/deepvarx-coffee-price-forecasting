@@ -2,7 +2,7 @@
   "model": "VAR",
   "scope": "wide",
   "mode": "canonical",
-  "config_id": "P2_CausalMasked",
+  "config_id": "VAR_CausalMasked",
   "representation": "simple_return",
   "metrics": {
     "RMSE": 1749.4645006377052,
@@ -109,7 +109,7 @@
     "q": 0,
     "n_params": 36,
     "is_stable": true,
-    "max_companion_eig": 0.33503936952392666,
+    "max_companion_eig": 0.33503936952392627,
     "equations": [
       {
         "province": "Đắk Lắk",
@@ -150,6 +150,6 @@
     ],
     "top_exog_coefs": []
   },
-  "seconds": 0.06951669999398291,
-  "trained_at": "2026-12-10 18:37:08"
+  "seconds": 0.09570620000886265,
+  "trained_at": "2026-12-17 12:59:12"
 }

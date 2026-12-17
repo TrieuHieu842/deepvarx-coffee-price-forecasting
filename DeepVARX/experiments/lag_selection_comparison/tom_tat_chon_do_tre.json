@@ -1,0 +1,23 @@
+{
+  "max_lag": 10,
+  "fold1_min_obs_dak_nong": 495,
+  "VAR": {
+    "AIC_best_p": 3,
+    "BIC_best_p": 1,
+    "ROCV_best_p": 2
+  },
+  "VARX": {
+    "AIC_best_pq": [
+      4,
+      2
+    ],
+    "BIC_best_pq": [
+      1,
+      1
+    ],
+    "ROCV_best_pq": [
+      4,
+      1
+    ]
+  }
+}

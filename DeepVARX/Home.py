@@ -12,9 +12,9 @@ def _render_home() -> None:
 
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown("**1. Triệu Phúc Hiếu** — MSSV: 23110217")
+        st.markdown("**1. Bùi Quốc Hậu** — MSSV: 23110211")
     with col2:
-        st.markdown("**2. Bùi Quốc Hậu** — MSSV: 23110211")
+        st.markdown("**2. Triệu Phúc Hiếu** — MSSV: 23110217")
     st.caption("Ngành Công nghệ thông tin (Chuyên ngành Hệ thống Thông tin) — Trường Đại học Công nghệ Kỹ thuật TP. Hồ Chí Minh")
     st.divider()
 

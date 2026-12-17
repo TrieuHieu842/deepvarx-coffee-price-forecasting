@@ -11,7 +11,7 @@ Bạn sẽ thấy chữ (venv) hiện lên ở đầu dòng lệnh,
 chứng tỏ đã kích hoạt thành công
 
 3. Cấu trúc thư mục sẽ như sau:
-deepvarx-coffee-price-forecasting là thư mục chính
+DeepVARX là thư mục chính
 bên trong bao gồm: venv/, requirements.txt, home.py, pages/,...
 
 4. Cài đặt thư viện

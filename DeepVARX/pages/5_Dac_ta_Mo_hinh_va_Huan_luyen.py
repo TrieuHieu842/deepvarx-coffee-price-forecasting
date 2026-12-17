@@ -9,8 +9,9 @@ import streamlit as st
 import modules.dispatcher
 import modules.result_manager
 
+from modules.benchmark_reports import MAIN_LAG_DIRECTION, MAIN_LAG_LABEL, SCENARIOS
 from modules.model_specs import ORDER, PROFILES, allocation
-from modules.project_paths import BENCHMARKS_DIR
+from modules.project_paths import BENCHMARKS_PQ_DIR
 from modules.simple_return_runner import (
     DEFAULT_SEEDS,
     is_canonical_selection,
@@ -112,48 +113,58 @@ with st.expander("Thông tin kiến trúc", expanded=False):
     st.caption(f"Cơ chế ước lượng: {prof['impl']}")
 
 # =============================================================================== KHỐI 2 (Siêu tham số khóa RO-CV hoặc Chế độ Linh hoạt)
-st.subheader("Cấu hình siêu tham số")
+st.subheader("Cấu hình")
 hp_locked = best_models.get(name, {})
 scenario_blocked = False
-if not is_linear:
-    scenario_labels = {
-        "shared": "TH1 · Cấu hình chung gọn nhẹ",
-        "shared_tuned": "TH2 · Cấu hình chung được tinh chỉnh",
-        "per_model": "TH3 · Cấu hình riêng theo mô hình",
-    }
+scenario = st.session_state.get("locked_dl_scenario") or "shared_tuned"
+direction = MAIN_LAG_DIRECTION
+run_id_display = None
+
+if is_linear:
+    benchmark_dir = BENCHMARKS_PQ_DIR / f"{scenario}_{direction}"
+    try:
+        manifest = json.loads((benchmark_dir / "run_manifest.json").read_text(encoding="utf-8"))
+        configs = json.loads((benchmark_dir / "locked_configs.json").read_text(encoding="utf-8"))
+        hp_locked = configs[name]
+        run_id_display = manifest.get("run_id")
+    except (OSError, ValueError, KeyError) as exc:
+        st.warning(f"Chưa nạp được cấu hình tuyến tính từ hồ sơ benchmark ({exc}); dùng cấu hình mặc định.")
+else:
     locked = st.session_state.get("locked_dl_scenario")
     scenario = locked
     confirm = False
     if locked is None and name == "LSTM":
         scenario = st.selectbox(
-            "Trường hợp siêu tham số", list(scenario_labels), index=1,
-            format_func=scenario_labels.__getitem__, key="dl_scenario_choice",
+            "Trường hợp siêu tham số", list(SCENARIOS), index=0,
+            format_func=SCENARIOS.__getitem__, key="dl_scenario_choice",
         )
         confirm = st.button("Xác nhận và khóa trường hợp", disabled=not is_canon)
     elif locked is None:
         st.info("Chọn và xác nhận trường hợp ở LSTM trước khi huấn luyện mô hình này.")
     else:
         st.selectbox(
-            "Trường hợp siêu tham số", list(scenario_labels),
-            index=list(scenario_labels).index(locked),
-            format_func=scenario_labels.__getitem__,
+            "Trường hợp siêu tham số", list(SCENARIOS),
+            index=list(SCENARIOS).index(locked),
+            format_func=SCENARIOS.__getitem__,
             key="dl_scenario_locked_display", disabled=True,
         )
 
     if scenario is not None:
-        benchmark_dir = BENCHMARKS_DIR / scenario
+        benchmark_dir = BENCHMARKS_PQ_DIR / f"{scenario}_{direction}"
         try:
             manifest = json.loads((benchmark_dir / "run_manifest.json").read_text(encoding="utf-8"))
             configs = json.loads((benchmark_dir / "locked_configs.json").read_text(encoding="utf-8"))
             scores = pd.read_csv(benchmark_dir / "benchmark.csv")
             deep_models = ("LSTM", "DeepVAR", "DeepVARX", "DeepVARX_ImpNoise")
-            if manifest["dl_scenario"] != scenario or not all(
-                model in scores["model"].values and configs[model]["fixed_epochs"]
-                for model in deep_models
+            if (
+                manifest["dl_scenario"] != scenario
+                or manifest.get("lag_direction") != direction
+                or not all(model in scores["model"].values and configs[model]["fixed_epochs"] for model in deep_models)
             ):
                 raise ValueError("Thiếu kết quả hoặc cấu hình đã khóa.")
             hp_locked = configs[name]
             rank_eff = min(int(hp_locked.get("rank", 2)), len(endog_list))
+            run_id_display = manifest.get("run_id")
             if confirm:
                 st.session_state["locked_dl_scenario"] = scenario
                 st.rerun()
@@ -170,22 +181,24 @@ if is_linear:
     exog_actual = [f for f in alloc["feats"] if f not in endog_list]
     has_x = bool(exog_actual)
     p_fixed = int(hp_locked.get("p", 2 if name == "VAR" else 4))
-    q_fixed = int(hp_locked.get("q", 0 if not has_x else 2)) if has_x else 0
+    q_fixed = int(hp_locked.get("q", 0 if not has_x else 1)) if has_x else 0
     trend_fixed = str(hp_locked.get("trend", "c"))
 
     if is_canon:
         q1, q2, q3 = st.columns(3)
-        hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 20, value=p_fixed, disabled=True, key=f"locked_p_{name}"))
-        hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}"))
-        q3.text_input("Trend / Chế độ trễ X", value=f"trend='{trend_fixed}' · past_only" if has_x else f"trend='{trend_fixed}'", disabled=True, key=f"locked_tr_{name}")
+        hp["p"] = int(q1.number_input("Bậc trễ p (của Y)", 1, 20, value=p_fixed, disabled=True, key=f"locked_p_{name}_{direction}"))
+        hp["q"] = int(q2.number_input("Bậc trễ q (của X)", 0, 10, value=q_fixed, disabled=True, key=f"locked_q_{name}_{direction}"))
+        q3.text_input("Trend / Chế độ trễ X", value=f"trend='{trend_fixed}' · past_only" if has_x else f"trend='{trend_fixed}'", disabled=True, key=f"locked_tr_{name}_{direction}")
     else:
         q1, q2, q3 = st.columns(3)
         q1.text_input("Bậc trễ p (của Y)", value="Tự động chọn (5-Fold RO-CV)", disabled=True, key=f"dyn_p_{name}")
         q2.text_input("Bậc trễ q (của X)", value="Tự động chọn (q ≥ 1)" if has_x else "0 (Không dùng X)", disabled=True, key=f"dyn_q_{name}")
         q3.text_input("Trend / Chế độ trễ X", value=f"trend='{trend_fixed}' · past_only" if has_x else f"trend='{trend_fixed}'", disabled=True, key=f"dyn_tr_{name}")
 else:
-    hp_widget_scope = f"{name}_{scenario}"
-    seq_fixed = int(hp_locked.get("seq_len", 20))
+    hp_widget_scope = f"{name}_{scenario}_{direction}"
+    p_fixed = int(hp_locked.get("p", hp_locked.get("seq_len", 2)))
+    q_fixed = int(hp_locked.get("q", 0))
+    seq_fixed = int(hp_locked.get("seq_len", max(p_fixed, q_fixed) if q_fixed > 0 else p_fixed))
     hidden_fixed = int(hp_locked.get("hidden", 16 if name == "LSTM" else 32))
     lr_fixed = float(hp_locked.get("lr", 1e-3))
     batch_fixed = int(hp_locked.get("batch", 32))
@@ -193,10 +206,16 @@ else:
     rank_fixed = rank_eff
     dropout_fixed = float(hp_locked.get("dropout", 0.0 if name == "LSTM" else 0.1))
     use_imp = bool(hp_locked.get("use_imp_noise", name == "DeepVARX_ImpNoise"))
+    hp["p"] = p_fixed
+    hp["q"] = q_fixed
     hp["rank"] = rank_fixed
 
-    c1, c2, c3, c4 = st.columns(4)
-    hp["seq_len"] = int(c1.number_input("Độ dài cửa sổ (L)", 1, 60, value=seq_fixed, disabled=True, key=f"locked_sl_{hp_widget_scope}"))
+    p_col, q_col, sl_col = st.columns(3)
+    p_col.number_input("Bậc trễ nội sinh p (Y)", 1, 30, value=p_fixed, disabled=True, key=f"locked_dl_p_{hp_widget_scope}")
+    q_col.number_input("Bậc trễ ngoại sinh q (X)", 0, 30, value=q_fixed, disabled=True, key=f"locked_dl_q_{hp_widget_scope}")
+    hp["seq_len"] = int(sl_col.number_input("Cửa sổ tensor max(p, q)", 1, 60, value=seq_fixed, disabled=True, key=f"locked_sl_{hp_widget_scope}"))
+
+    c2, c3, c4 = st.columns(3)
     hp["hidden"] = int(c2.number_input("Hidden Size (H)", 8, 256, value=hidden_fixed, disabled=True, key=f"locked_hs_{hp_widget_scope}"))
     lr_label = "Learning Rate (AdamW · Constant)" if is_canon else "Learning Rate (AdamW · Plateau)"
     hp["lr"] = float(c3.text_input(lr_label, value=f"{lr_fixed:g}", disabled=True, key=f"locked_lr_{hp_widget_scope}"))
